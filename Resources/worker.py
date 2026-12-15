@@ -12,12 +12,15 @@ try:
 except Exception:
     phonetics = None
 
+from speech_gate import SpeechGate
+
+gate = SpeechGate(Path(__file__).resolve().parent / "silero-vad")
 model = load(sys.argv[1])
 words = []
 pairs = []
 
 def recognize(samples):
-    if samples.size < 4000 or np.max(np.abs(samples)) < 0.006:
+    if not gate.accepts(samples):
         return ""
     result = model.generate(mx.array(samples),language="ja",transcript_mode="clean",max_tokens=256)
     text = result.text.strip()

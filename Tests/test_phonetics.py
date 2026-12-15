@@ -2,7 +2,15 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Resources"))
+from speech_gate import sustained
 from phonetics import candidates, correct
+
+
+class SpeechGateTests(unittest.TestCase):
+    def test_only_sustained_speech_passes(self):
+        self.assertFalse(sustained([]))
+        self.assertFalse(sustained([0.9, 0.8, 0.1, 0.9, 0.7]))
+        self.assertTrue(sustained([0.1, 0.5, 0.8, 0.6, 0.0]))
 
 
 class Matching(unittest.TestCase):

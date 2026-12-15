@@ -246,7 +246,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             if session.stopped || session.written != text {
                 self.show("入力未完了・全文をコピーできます", .error)
             } else if text.isEmpty {
-                self.show("音声を認識できませんでした", .error)
+                self.show("発話なし・入力しませんでした")
             } else { self.show("入力しました") }
         }
     }

@@ -12,6 +12,8 @@ Apple Silicon Mac 用の日本語音声入力アプリです。⌃⌥V で録音
 
 メニューバーの波形は待機中はモノクロ、録音中は青、エラー時はオレンジです。アイコンにポインタを合わせるか、クリックすると状態を確認できます。
 
+マイクの音を端末上で判定し、発話を検出した区間だけを文字起こしします。小声や短い発話を拾えない場合や、周囲の話し声を認識する場合があります。
+
 入力欄の近くに「音声入力中」と音量を示す波形が現れます。入力中はカーソルを動かさないでください。選択中の文字は停止時に置き換えます。途中結果は通常のテキストとして入力されます。入力欄の変更や非対応のアプリで入力できなかった場合は「直前の結果をコピー」で全文を取り出せます。録音中は発話の間を優先して約5〜14秒ごとに音声を区切ります。区切り付近での誤認識にはご注意ください。
 
 ## 英単語の補正
@@ -43,3 +45,13 @@ Resources/Info.plist のバージョンを上げて main に push し、同じ�
 ## 使用技術
 
 [MLX Audio](https://github.com/Blaizzy/mlx-audio) と [Cohere Transcribe 2 Nano 8bit](https://huggingface.co/mlx-community/cohere-transcribe-2.0-nano-8bit) で認識し、[eSpeak NG](https://github.com/espeak-ng/espeak-ng) と [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) で発音を照合します。依存ライブラリとモデルは初回セットアップで個別に取得します。
+
+発話検出には [Silero VAD の MLX 版](https://huggingface.co/mlx-community/silero-vad/tree/7bc17f22d3c0451bd3a6cd71e759b009271ff49a) を同梱しています。[ライセンス](Resources/silero-vad/LICENSE)
+
+実機で発話検出を確認する場合は、セットアップ済みの環境で次のコマンドを実行します。合成した環境音と短い返答を使い、マイクは使いません。
+
+```sh
+say -v Kyoko -o dist/hai.wav --data-format=LEI16@16000 'はい。'
+python="$HOME/Library/Application Support/Koe/env-$(shasum -a 256 Resources/requirements.txt | cut -c1-16)/bin/python"
+"$python" Tests/check_audio.py dist/Koe.app dist/hai.wav
+```

@@ -4,8 +4,9 @@ cd "$(dirname "$0")/.."
 app=dist/Koe.app/Contents
 icons=dist/Koe.iconset
 mkdir -p "$app/MacOS" "$app/Resources" "$icons"
+cp -R Resources/silero-vad "$app/Resources/"
 cp Resources/Info.plist "$app/"
-cp Resources/{worker.py,phonetics.py,run.sh,model.sha256,requirements.txt} "$app/Resources/"
+cp Resources/{worker.py,speech_gate.py,phonetics.py,run.sh,model.sha256,requirements.txt} "$app/Resources/"
 for n in 16 32 128 256 512; do
     sips -s format png -z "$n" "$n" Resources/Icon.png --out "$icons/icon_${n}x${n}.png" >/dev/null
     sips -s format png -z "$((2*n))" "$((2*n))" Resources/Icon.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
