@@ -154,7 +154,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
            pid != getpid(), AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
             let target = Insertion(pid)
-            if target.hasDestination && !target.hasSelection {
+            if target.hasDestination && target.mode == .live && !target.hasSelection {
                 attach(target)
                 if !flow.visible.isEmpty { previewText(flow.visible) }
                 return
@@ -310,7 +310,7 @@ final class Koe: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        if insertion?.hasDestination == true {
+        if insertion?.hasDestination == true && insertion?.mode == .live {
             indicator.start(pid:insertion?.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
         } else {
             insertion = nil
@@ -449,6 +449,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             show("入力権限なし・結果をコピーできます", .error)
             return
         }
+        let text = session.mode.payload(text)
         session.update(text,final:true) {
             guard self.insertion === session else { return }
             self.insertion = nil

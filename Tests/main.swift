@@ -1,5 +1,18 @@
 import Foundation
 
+let terminal = InputMode(bundleID:"com.apple.Terminal")
+precondition(terminal == .terminal)
+precondition(!terminal.accepts(final:false,selected:false))
+precondition(terminal.accepts(final:true,selected:false))
+precondition(!terminal.accepts(final:true,selected:true))
+precondition(terminal.payload("あいえ\n日本語\t\u{1b}") == "あいえ 日本語  ")
+for id in ["com.googlecode.iterm2","com.apple.TextEdit",nil] {
+    let mode = InputMode(bundleID:id)
+    precondition(mode == .live && mode.accepts(final:false,selected:false))
+    precondition(mode.accepts(final:true,selected:true))
+    precondition(mode.payload("a\nb") == "a\nb")
+}
+
 precondition(Context.words("画面でRayvy、Terraform GitHubを使う。") == ["Rayvy","Terraform","GitHub"])
 precondition(Context.words("ID abcd12345 aaa_bbbb 123456") == [])
 for rate in [16000,48000,384000] {

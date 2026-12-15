@@ -22,7 +22,26 @@ func focused(_ pid: pid_t) -> AXUIElement? {
     return el
 }
 
+enum InputMode {
+    case live, terminal
+
+    init(bundleID: String?) {
+        self = bundleID == "com.apple.Terminal" ? .terminal : .live
+    }
+
+    func accepts(final: Bool, selected: Bool) -> Bool {
+        self == .terminal ? final && !selected : final || !selected
+    }
+
+    func payload(_ text: String) -> String {
+        guard self == .terminal else { return text }
+        // Never send Return, Tab, Escape or other terminal controls.
+        return text.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator:" ")
+    }
+}
+
 final class Insertion {
+    let mode: InputMode
     let pid: pid_t
     private var element: AXUIElement?
     var hasDestination: Bool { element != nil && !stopped }
@@ -42,6 +61,7 @@ final class Insertion {
     private var pending: (()->Void)?
     init(_ pid: pid_t) {
         self.pid = pid
+        mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
         if let node = focused(pid), secure(node) { stopped = true }
         bind()
     }
@@ -79,12 +99,12 @@ final class Insertion {
         }
         bind()
         guard !stopped, let node = element else { completion(); return }
-        if !final && initialLength > 0 { completion(); return }
+        if !mode.accepts(final:final,selected:hasSelection) { completion(); return }
         // Keep the existing text visible during corrections. Animate only growth.
         let remaining = goal.count - written.count
         let limit = final ? 5 : 9
         let step = max(1,(remaining + limit - 1) / limit)
-        let text = initialLength > 0 ? goal : String(goal.prefix(written.count + step))
+        let text = mode == .terminal || initialLength > 0 ? goal : String(goal.prefix(written.count + step))
         guard text != written else { completion(); return }
         guard matches(anchor + written.utf16.count,initialLength,written) else {
             stopped = true
@@ -141,6 +161,11 @@ final class Insertion {
             }
             chunks.append(chunk)
             for part in chunks {
+                if self.mode == .terminal {
+                    guard let current = focused(self.pid), CFEqual(current,node), !secure(current) else {
+                        finish(false); return
+                    }
+                }
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid,
                       !IsSecureEventInputEnabled() else { finish(false);return }
                 for down in [true,false] {

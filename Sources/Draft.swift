@@ -114,13 +114,18 @@ final class Draft: NSObject {
         guard button.isEnabled, !panel.isKeyWindow, AXIsProcessTrusted(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
               !value.isEmpty || !completed else {candidate = nil;return}
+        if !completed {
+            let mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
+            title.stringValue = mode == .terminal ? "音声入力中　停止後にターミナルへ入力" : "音声入力中　入力欄を選ぶと転記します"
+            if mode == .terminal { candidate = nil; return }
+        }
         if let target = candidate, target.pid == pid, target.stillFocused {
             let text = value
             dismiss()
             onDestination?(target,text,completed)
         } else {
             let target = Insertion(pid)
-            candidate = target.hasDestination && (allowSelection || !target.hasSelection) ? target : nil
+            candidate = target.hasDestination && (!target.hasSelection || (allowSelection && target.mode == .live)) ? target : nil
         }
     }
 
