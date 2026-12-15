@@ -8,6 +8,17 @@ func check(_ passed: Bool, _ reason: @autoclosure () -> String = "check failed",
     }
 }
 
+let area = CGRect(x:-1600,y:40,width:1600,height:1000)
+let draftFrame = CGRect(x:-1005,y:466,width:410,height:148)
+let position = DraftPosition(display:"external",frame:draftFrame,visible:area)
+let decoded = try! JSONDecoder().decode(DraftPosition.self, from:JSONEncoder().encode(position))
+check(decoded.display == "external" && decoded.origin(size:draftFrame.size,visible:area) == draftFrame.origin)
+let smaller = CGRect(x:0,y:20,width:1010,height:648)
+check(decoded.origin(size:draftFrame.size,visible:smaller) == CGPoint(x:300,y:270))
+let outside = DraftPosition(display:"",frame:draftFrame.offsetBy(dx:-900,dy:1000),visible:area)
+check(outside.origin(size:draftFrame.size,visible:smaller) == CGPoint(x:0,y:520))
+print("Draft position persistence and visible bounds OK")
+
 check(TerminalReturn.matches(36,flags:[]))
 check(TerminalReturn.matches(76,flags:.maskNumericPad))
 check(!TerminalReturn.matches(36,flags:.maskShift))

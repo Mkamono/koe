@@ -2,6 +2,63 @@ import Cocoa
 
 private final class DraftPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    private static let positionKey = "draftPosition"
+
+    func savePosition(on screen: NSScreen) {
+        let position = DraftPosition(display:screen.draftDisplay, frame:frame, visible:screen.visibleFrame)
+        setFrameOrigin(position.origin(size:frame.size, visible:screen.visibleFrame))
+        if let data = try? JSONEncoder().encode(position) {
+            UserDefaults.standard.set(data, forKey:Self.positionKey)
+        }
+    }
+
+    @objc func place(_ notification: Notification? = nil) {
+        let data = UserDefaults.standard.data(forKey:Self.positionKey)
+        let saved = data.flatMap { try? JSONDecoder().decode(DraftPosition.self, from:$0) }
+        guard let screen = NSScreen.screens.first(where:{ $0.draftDisplay == saved?.display })
+                ?? NSScreen.screens.first(where:{ $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
+        let origin = saved?.origin(size:frame.size, visible:area)
+            ?? NSPoint(x:area.midX-frame.width/2, y:area.minY+78)
+        setFrameOrigin(origin)
+    }
+}
+
+private extension NSScreen {
+    var draftDisplay: String {
+        guard let id = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return "" }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+}
+
+// Only the header receives drags. Do not take keyboard focus from Terminal.
+private final class DraftHeader: NSView {
+    private var offset: NSPoint?
+    private var moved = false
+    override var needsPanelToBecomeKey: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    override func mouseDown(with event: NSEvent) {
+        moved = false
+        offset = event.locationInWindow
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let offset else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        moved = true
+        window.setFrameOrigin(NSPoint(x:point.x-offset.x, y:point.y-offset.y))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { offset = nil }
+        guard let window = window as? DraftPanel, moved,
+              let screen = window.screen ?? NSScreen.main else { return }
+        window.savePosition(on:screen)
+    }
 }
 
 // A nonactivating panel keeps the original app frontmost while the user speaks.
@@ -50,6 +107,11 @@ final class Draft: NSObject {
         title.frame = NSRect(x:41,y:111,width:288,height:22)
         title.font = .systemFont(ofSize:12,weight:.medium)
         view.addSubview(title)
+        let header = DraftHeader(frame:NSRect(x:0,y:102,width:330,height:46))
+        header.toolTip = "ドラッグして下書きを移動"
+        view.addSubview(header)
+        NotificationCenter.default.addObserver(panel, selector:#selector(DraftPanel.place(_:)),
+            name:NSApplication.didChangeScreenParametersNotification, object:nil)
         button.frame = NSRect(x:333,y:108,width:66,height:28)
         button.bezelStyle = .rounded
         button.target = self
@@ -83,9 +145,7 @@ final class Draft: NSObject {
         editor.isEditable = false
         title.stringValue = "音声入力中　入力欄を選ぶと転記します"
         button.title = "停止"
-        if let frame = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x:frame.midX-panel.frame.width/2,y:frame.minY+78))
-        }
+        panel.place()
         panel.orderFrontRegardless()
         checkFocus()
         timer = Timer.scheduledTimer(withTimeInterval:0.15,repeats:true) { [weak self] _ in self?.checkFocus() }
