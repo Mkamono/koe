@@ -24,3 +24,11 @@ for rate in [16000,48000,384000] {
     precondition(committed >= 2 && received == sent)
 }
 print("Context and segmentation OK")
+
+for state in MenuIcon.allCases {
+    let icon = state.image
+    precondition(icon.size.width == 18 && icon.size.height == 18)
+    precondition(icon.isTemplate == (state == .idle))
+    precondition(icon.accessibilityDescription == "Koe")
+}
+print("Menu icon states OK")

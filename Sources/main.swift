@@ -47,7 +47,7 @@ final class Capture {
 }
 
 final class Koe: NSObject, NSApplicationDelegate {
-    let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+    let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
     let indicator = Indicator()
     let info = NSMenuItem()
     let worker = Process(), input = Pipe(), output = Pipe()
@@ -74,10 +74,12 @@ final class Koe: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(contextMenu.state == .off,forKey:"disableContext")
         context = Data("[]".utf8)
     }
-    func show(_ message:String, _ title:String = "Koe") {
+    func show(_ message:String, _ icon:MenuIcon = .idle) {
         if ready && capture == nil { indicator.hide() }
         info.title = message
-        status.button?.title = title
+        status.button?.image = icon.image
+        status.button?.setAccessibilityLabel("Koe")
+        status.button?.setAccessibilityValue(message)
         status.button?.toolTip = message
     }
     func applicationDidFinishLaunching(_ note:Notification) {
@@ -90,7 +92,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         contextMenu.state = UserDefaults.standard.bool(forKey:"disableContext") ? .off : .on
         menu.insertItem(contextMenu,at:3)
         status.menu = menu
-        show("モデルを読み込み中","Koe…")
+        show("モデルを読み込み中")
         var spec = EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _,_,_ in
             DispatchQueue.main.async { koe.toggle() }
@@ -108,9 +110,9 @@ final class Koe: NSObject, NSApplicationDelegate {
             self.capture?.engine.stop()
             self.capture = nil
             self.ready = false
-            self.show("認識エンジン停止。再起動してください","Koe!")
+            self.show("認識エンジン停止。再起動してください", .error)
         }}
-        do { try worker.run() } catch { show("起動できません","Koe!"); return }
+        do { try worker.run() } catch { show("起動できません", .error); return }
         DispatchQueue.global().async {
             var pending = Data()
             while true {
@@ -129,14 +131,14 @@ final class Koe: NSObject, NSApplicationDelegate {
     }
     @objc func access() {
         let ok = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
-        if ready && capture == nil { show(ok ? "入力権限あり" : "アクセシビリティを許可してください") }
+        if ready && capture == nil { show(ok ? "入力権限あり" : "アクセシビリティを許可してください", ok ? .idle : .error) }
     }
     @objc func toggle() {
         guard ready else { return }
         if let capture {
             ready = false
             indicator.finish()
-            show("認識中","Koe…")
+            show("認識中")
             preview?.invalidate()
             capture.finish()
             pump()
@@ -144,15 +146,15 @@ final class Koe: NSObject, NSApplicationDelegate {
         }
         guard AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else {
             AVCaptureDevice.requestAccess(for:.audio) { ok in
-                DispatchQueue.main.async { self.show(ok ? "もう一度 ⌃⌥V で録音" : "マイク権限が必要です") }
+                DispatchQueue.main.async { self.show(ok ? "もう一度 ⌃⌥V で録音" : "マイク権限が必要です", ok ? .idle : .error) }
             }
             return
         }
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         insertion = AXIsProcessTrusted() ? pid.map(Insertion.init) : nil
-        if IsSecureEventInputEnabled() || insertion?.stopped == true { show("保護された入力欄です"); return }
+        if IsSecureEventInputEnabled() || insertion?.stopped == true { show("保護された入力欄です", .error); return }
         let recording = Capture()
-        do { try recording.start() } catch { show("マイクを開始できません","Koe!"); return }
+        do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
         context = Data("[]".utf8)
         if contextMenu.state == .on, let pid, insertion != nil {
@@ -168,7 +170,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         indicator.start(pid:insertion?.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
         committed = ""
         segmentFailed = false
-        show(insertion == nil ? "入力権限なし・録音のみ" : "録音中・⌃⌥V で停止","● Koe")
+        show(insertion == nil ? "入力権限なし・録音のみ" : "録音中・⌃⌥V で停止", .recording)
         let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
         RunLoop.main.add(tick,forMode:.common)
@@ -193,14 +195,14 @@ final class Koe: NSObject, NSApplicationDelegate {
     func send(_ packet:Data) {
         writer.async {
             do { try self.input.fileHandleForWriting.write(contentsOf:packet) }
-            catch { DispatchQueue.main.async { self.indicator.hide(); self.show("認識エンジンとの通信失敗","Koe!") } }
+            catch { DispatchQueue.main.async { self.indicator.hide(); self.show("認識エンジンとの通信失敗", .error) } }
         }
     }
     func receive(_ obj:[String:Any]) {
-        if let message = obj["setup"] as? String {show(message,"Koe…");return}
+        if let message = obj["setup"] as? String {show(message);return}
         if obj["ready"] != nil {
             ready = true
-            show("⌃⌥V で録音・" + permissions,AXIsProcessTrusted() ? "Koe" : "Koe!")
+            show("⌃⌥V で録音・" + permissions,AXIsProcessTrusted() && AVCaptureDevice.authorizationStatus(for:.audio) != .denied ? .idle : .error)
             return
         }
         guard let kind = inFlight else {return}
@@ -229,22 +231,22 @@ final class Koe: NSObject, NSApplicationDelegate {
         if segmentFailed {
             last = text
             ready = true
-            show("一部の認識に失敗・辞書を確認","Koe!")
+            show("一部の認識に失敗・辞書を確認", .error)
             return
         }
         last = text
         guard let session = insertion else {
             ready = true
-            show("入力権限なし・結果をコピーできます","Koe!")
+            show("入力権限なし・結果をコピーできます", .error)
             return
         }
         session.update(text,final:true) {
             self.insertion = nil
             self.ready = self.worker.isRunning
             if session.stopped || session.written != text {
-                self.show("入力未完了・全文をコピーできます","Koe!")
+                self.show("入力未完了・全文をコピーできます", .error)
             } else if text.isEmpty {
-                self.show("音声を認識できませんでした")
+                self.show("音声を認識できませんでした", .error)
             } else { self.show("入力しました") }
         }
     }
