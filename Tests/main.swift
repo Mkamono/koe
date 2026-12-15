@@ -1,5 +1,20 @@
 import Foundation
 
+precondition(TerminalReturn.matches(36,flags:[]))
+precondition(TerminalReturn.matches(76,flags:.maskNumericPad))
+precondition(!TerminalReturn.matches(36,flags:.maskShift))
+precondition(!TerminalReturn.matches(36,flags:.maskCommand))
+precondition(!TerminalReturn.matches(48,flags:[]))
+var submission = TerminalReturn()
+precondition(!submission.begin("  \n", repeating:false))
+precondition(!submission.begin("長押し", repeating:true))
+precondition(submission.begin("下書き", repeating:false))
+precondition(!submission.begin("二重送信", repeating:false))
+precondition(submission.take())
+precondition(!submission.take())
+precondition(submission.begin("次の文", repeating:false))
+_ = submission.take() // Interrupted by a manual edit.
+precondition(!submission.take())
 let terminal = InputMode(bundleID:"com.apple.Terminal")
 precondition(terminal == .terminal)
 precondition(!terminal.accepts(final:false,selected:false))

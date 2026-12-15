@@ -16,6 +16,11 @@ final class Draft: NSObject {
     private var completed = false
     var allowSelection = true
     var onDestination: ((Insertion,String,Bool)->Void)?
+    var onTerminalReturn: ((Insertion, String) -> Void)?
+    private var terminalTap: CFMachPort?
+    private var terminalPID: pid_t?
+    private var submission = TerminalReturn()
+    private var submitting: Insertion?
     var onStop: (()->Void)?
     var onDiscard: (()->Void)?
     var value: String { editor.string }
@@ -82,6 +87,7 @@ final class Draft: NSObject {
             panel.setFrameOrigin(NSPoint(x:frame.midX-panel.frame.width/2,y:frame.minY+78))
         }
         panel.orderFrontRegardless()
+        checkFocus()
         timer = Timer.scheduledTimer(withTimeInterval:0.15,repeats:true) { [weak self] _ in self?.checkFocus() }
     }
 
@@ -91,12 +97,14 @@ final class Draft: NSObject {
     }
 
     func finishing() {
+        stopListening()
         title.stringValue = "確定中…"
         button.isEnabled = false
         candidate = nil
     }
 
     func finish(_ text:String) {
+        stopListening()
         update(text)
         completed = true
         editor.isEditable = true
@@ -110,14 +118,88 @@ final class Draft: NSObject {
         else { onStop?() }
     }
 
+    // Only intercept plain Return in Terminal while this recording draft is visible.
+    private func stopListening() {
+        if let terminalTap { CFMachPortInvalidate(terminalTap) }
+        terminalTap = nil
+        terminalPID = nil
+        cancelSubmission()
+    }
+
+    private func cancelSubmission() {
+        _ = submission.take()
+        submitting = nil
+    }
+
+    private func listen(_ pid: pid_t) -> Bool {
+        if terminalPID == pid, let terminalTap, CFMachPortIsValid(terminalTap) { return true }
+        stopListening()
+        guard let tap = CGEvent.tapCreateForPid(pid:pid, place:.headInsertEventTap,
+            options:.defaultTap, eventsOfInterest:1 << CGEventType.keyDown.rawValue,
+            callback:{ _,type,event,context in
+                let draft = Unmanaged<Draft>.fromOpaque(context!).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    draft.stopListening()
+                } else if type == .keyDown && draft.handleKey(event) { return nil }
+                return Unmanaged.passUnretained(event)
+            }, userInfo:Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        terminalPID = pid
+        terminalTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil,tap,0), .commonModes)
+        return true
+    }
+
+    private func handleKey(_ event: CGEvent) -> Bool {
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()),
+              let pid = terminalPID, !panel.isKeyWindow, !completed, button.isEnabled,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        guard TerminalReturn.matches(event.getIntegerValueField(.keyboardEventKeycode), flags:event.flags) else {
+            cancelSubmission()
+            return false
+        }
+        let text = value
+        guard submission.begin(text, repeating:event.getIntegerValueField(.keyboardEventAutorepeat) != 0) else { return true }
+        // Never wait for AX or post keyboard events inside the event tap.
+        let original = candidate
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.submission.pending, self.terminalPID == pid else { return }
+            guard let target = original, target.mode == .terminal, target.pid == pid,
+                  !self.panel.isKeyWindow, !target.hasSelection, target.stillFocused,
+                  self.value == text else {
+                self.cancelSubmission()
+                self.title.stringValue = "送信保留　入力先と下書きを確認してください"
+                return
+            }
+            self.submitting = target
+            self.candidate = nil
+            self.onTerminalReturn?(target, text)
+        }
+        return true
+    }
+
+    func completeSubmission(_ target: Insertion, text: String) -> Bool {
+        guard submitting === target, submission.take() else { return false }
+        submitting = nil
+        return !panel.isKeyWindow && target.submitVerified(text)
+    }
+
     private func checkFocus() {
         guard button.isEnabled, !panel.isKeyWindow, AXIsProcessTrusted(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
-              !value.isEmpty || !completed else {candidate = nil;return}
+              !value.isEmpty || !completed else {candidate = nil; stopListening(); return}
         if !completed {
             let mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
-            title.stringValue = mode == .terminal ? "音声入力中　停止後にターミナルへ入力" : "音声入力中　入力欄を選ぶと転記します"
-            if mode == .terminal { candidate = nil; return }
+            if mode == .terminal {
+                let listening = listen(pid)
+                if !submission.pending {
+                    candidate = listening ? Insertion(pid) : nil
+                    title.stringValue = listening && candidate?.hasDestination == true && candidate?.hasSelection == false
+                        ? "音声入力中　Enter で送信・停止で転記" : "音声入力中　停止後にターミナルへ入力"
+                }
+                return
+            }
+            if terminalPID != nil { candidate = nil; stopListening() }
+            title.stringValue = "音声入力中　入力欄を選ぶと転記します"
         }
         if let target = candidate, target.pid == pid, target.stillFocused {
             let text = value
@@ -130,10 +212,11 @@ final class Draft: NSObject {
     }
 
     func dismiss() {
+        stopListening()
         timer?.invalidate()
         timer = nil
         candidate = nil
         panel.orderOut(nil)
     }
-    deinit { timer?.invalidate() }
+    deinit { stopListening(); timer?.invalidate() }
 }

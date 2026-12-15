@@ -1,5 +1,25 @@
 import Cocoa
 
+struct TerminalReturn {
+    private(set) var pending = false
+
+    mutating func begin(_ text: String, repeating: Bool) -> Bool {
+        guard !pending, !repeating, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
+        pending = true
+        return true
+    }
+
+    mutating func take() -> Bool {
+        defer { pending = false }
+        return pending
+    }
+
+    static func matches(_ code: Int64, flags: CGEventFlags) -> Bool {
+        (code == 36 || code == 76) &&
+            flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+    }
+}
+
 enum DictationKey {
     case enter, edit, escape, ignore
     init(_ code: UInt16, modifiers: NSEvent.ModifierFlags) {

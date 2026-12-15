@@ -422,6 +422,25 @@ final class Koe: NSObject, NSApplicationDelegate {
         let panel = Draft()
         panel.allowSelection = !continuing
         draft = panel
+        panel.onTerminalReturn = { [weak self, weak panel] target, visible in
+            guard let self, let panel, self.draft === panel, self.ready,
+                  !self.escaped, let capture = self.capture else { return }
+            // Freeze what was visible at Return. A delayed correction must never execute.
+            self.flow.cut(written:visible, uncertain:false, transfer:false)
+            capture.boundary()
+            panel.update("")
+            self.pump()
+            let text = target.mode.payload(visible)
+            target.update(text, final:true) { [weak self, weak panel] in
+                guard let self else { return }
+                if panel?.completeSubmission(target, text:text) != true {
+                    self.preserved(visible)
+                    self.show("未送信・ターミナルの入力を確認してください", .error)
+                } else {
+                    self.show("送信しました・録音中", .recording)
+                }
+            }
+        }
         panel.onStop = { [weak self] in self?.toggle() }
         panel.onDiscard = { [weak self] in
             self?.draft = nil

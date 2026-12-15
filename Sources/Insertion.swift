@@ -92,6 +92,18 @@ final class Insertion {
         return anchor + text.utf16.count <= ns.length &&
             ns.substring(with:NSRange(location:anchor,length:text.utf16.count)) == text
     }
+    func submitVerified(_ text: String) -> Bool {
+        guard mode == .terminal, !text.isEmpty, !busy, !unverified, written == text,
+              stillFocused, !hasSelection,
+              let down = CGEvent(keyboardEventSource:nil, virtualKey:36, keyDown:true),
+              let up = CGEvent(keyboardEventSource:nil, virtualKey:36, keyDown:false) else { return false }
+        down.flags = []
+        up.flags = []
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
+    }
+
     func update(_ goal:String, final:Bool, completion:@escaping ()->Void) {
         if busy {
             pending = { self.update(goal,final:final,completion:completion) }
