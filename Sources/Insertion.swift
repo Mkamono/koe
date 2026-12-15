@@ -1,0 +1,152 @@
+import Cocoa
+import Carbon
+
+private func attribute(_ node: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(node, name as CFString, &value)
+    return value
+}
+
+func secure(_ target: AXUIElement) -> Bool {
+    attribute(target,"AXSubrole") as? String == "AXSecureTextField" || IsSecureEventInputEnabled()
+}
+
+func focused(_ pid: pid_t) -> AXUIElement? {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    guard let v = attribute(app,"AXFocusedUIElement") ?? attribute(AXUIElementCreateSystemWide(),"AXFocusedUIElement"),
+          CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    let el = v as! AXUIElement
+    var actual: pid_t = 0
+    guard AXUIElementGetPid(el,&actual) == .success, actual == pid else { return nil }
+    return el
+}
+
+final class Insertion {
+    let pid: pid_t
+    private var element: AXUIElement?
+    private var anchor = 0
+    private var initialLength = 0
+    private(set) var written = ""
+    private(set) var stopped = false
+    private var busy = false
+    private var pending: (()->Void)?
+    init(_ pid: pid_t) {
+        self.pid = pid
+        if let node = focused(pid), secure(node) { stopped = true }
+        bind()
+    }
+    private func bind() {
+        guard element == nil, !stopped, let node = focused(pid),
+              !secure(node), let r = selection(node), r.location >= 0 else { return }
+        guard let role = attribute(node,"AXRole") as? String,
+              ["AXTextArea","AXTextField","AXComboBox","AXSearchField"].contains(role) else { return }
+        element = node
+        anchor = r.location
+        initialLength = r.length
+    }
+    private func selection(_ el: AXUIElement) -> CFRange? {
+        guard let v = attribute(el,"AXSelectedTextRange"), CFGetTypeID(v)==AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        return AXValueGetValue(v as! AXValue,.cfRange,&range) ? range : nil
+    }
+    private func matches(_ location: Int,_ length: Int, _ text:String) -> Bool {
+        guard let node = element, let current = focused(pid), CFEqual(node,current), !secure(current),
+              let range = selection(current), range.location == location, range.length == length else { return false }
+        if text.isEmpty { return true }
+        guard let value = attribute(current,"AXValue") as? String else { return false }
+        let ns = value as NSString
+        return anchor + text.utf16.count <= ns.length &&
+            ns.substring(with:NSRange(location:anchor,length:text.utf16.count)) == text
+    }
+    func update(_ goal:String, final:Bool, completion:@escaping ()->Void) {
+        if busy {
+            pending = { self.update(goal,final:final,completion:completion) }
+            return
+        }
+        bind()
+        guard !stopped, let node = element else { completion(); return }
+        if !final && initialLength > 0 { completion(); return }
+        // Keep the existing text visible during corrections. Animate only growth.
+        let remaining = goal.count - written.count
+        let limit = final ? 5 : 9
+        let step = max(1,(remaining + limit - 1) / limit)
+        let text = initialLength > 0 ? goal : String(goal.prefix(written.count + step))
+        guard text != written else { completion(); return }
+        guard matches(anchor + written.utf16.count,initialLength,written) else {
+            stopped = true
+            completion()
+            return
+        }
+        busy = true
+        var prefix = ""
+        for (a,b) in zip(written,text) {
+            if a != b { break }
+            prefix.append(a)
+        }
+        let offset = anchor + prefix.utf16.count
+        let count = written.utf16.count - prefix.utf16.count
+        let suffix = String(text.dropFirst(prefix.count))
+        func finish(_ success:Bool) {
+            if success { self.written = text; self.initialLength = 0 }
+            else { self.stopped = true }
+            self.busy = false
+            if let next = self.pending {
+                self.pending = nil
+                next()
+            } else if success && text != goal {
+                self.update(goal,final:final,completion:completion)
+            } else {
+                completion()
+            }
+        }
+        func verify(_ tries:Int) {
+            DispatchQueue.main.asyncAfter(deadline:.now() + (final ? 0.016 : 0.021)) {
+                if self.matches(self.anchor + text.utf16.count,0,text) { finish(true) }
+                else if tries > 0 { verify(tries-1) }
+                else { finish(false) }
+            }
+        }
+        func send(_ tries:Int) {
+            guard self.matches(offset,max(count,self.initialLength),self.written) else {
+                if tries > 0 {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.025) { send(tries-1) }
+                } else { finish(false) }
+                return
+            }
+            // Send short UTF-16 chunks, without splitting a grapheme.
+            var chunks = [String]()
+            var chunk = ""
+            for ch in suffix {
+                if chunk.utf16.count + ch.utf16.count > 16 && !chunk.isEmpty {
+                    chunks.append(chunk)
+                    chunk = ""
+                }
+                chunk.append(ch)
+            }
+            chunks.append(chunk)
+            for part in chunks {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid,
+                      !IsSecureEventInputEnabled() else { finish(false);return }
+                for down in [true,false] {
+                    guard let event = CGEvent(keyboardEventSource:nil,virtualKey:part.isEmpty ? 51 : 0,keyDown:down) else { finish(false);return }
+                    event.flags = []
+                    if !part.isEmpty {
+                        let u = Array(part.utf16)
+                        event.keyboardSetUnicodeString(stringLength:u.count,unicodeString:u)
+                    }
+                    event.postToPid(self.pid)
+                }
+            }
+            verify(6)
+        }
+        if count > 0 {
+            var range = CFRange(location:offset,length:count)
+            guard let axRange = AXValueCreate(.cfRange,&range),
+                  AXUIElementSetAttributeValue(node,"AXSelectedTextRange" as CFString,axRange) == .success else {
+                finish(false);return
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.025) { send(5) }
+        } else { send(0) }
+    }
+}
