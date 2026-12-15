@@ -13,7 +13,7 @@ Apple Silicon Mac 用の日本語音声入力アプリです。録音中は入�
 1. [Releases](https://github.com/Mkamono/koe/releases) の arm64 ZIP と SHA-256 を取得し、照合後に Koe.app をアプリケーションフォルダに移動します。macOS 15 以降が対象です。配布物はアドホック署名で公証はありません。
 2. 初回起動時に uv、Python 3.12、認識ライブラリとモデルをダウンロードします。インターネット接続と数GBの空き容量が必要です。実行環境は `~/Library/Application Support/Koe` に保存します。セットアップ後の音声認識と表記補正はオフラインで動きます。
 3. メニューバーの波形アイコン →「入力権限を確認」でアクセシビリティを許可してください。初回は ⌃⌥V でマイクを許可してください。
-4. macOS の「キーボード」→「音声入力」→「ショートカット」が Control 2回の場合は、マイクキーなど別のキーに変更してください。
+4. Koe だけを使う場合は、システム設定の「キーボード」で「音声入力」をオフにします。純正も併用するなら、純正のショートカットを Control 2回以外に設定してください。
 
 メニューバーの波形は待機中はモノクロ、録音中は青、エラー時はオレンジです。アイコンにポインタを合わせるか、クリックすると状態を確認できます。
 
@@ -51,7 +51,33 @@ scripts/build-app.sh
 open dist/Koe.app
 ```
 
-Resources/Info.plist のバージョンを上げて main に push し、同じコミットに vX.Y.Z タグを付けて push すると、GitHub Actions がテストとビルド後に ZIP と SHA-256 を公開します。
+## リリース
+
+`Resources/Info.plist` のバージョンとビルド番号を上げて main に push し、CI の結果を確認します。main とプルリクエストの CI は GitHub の macOS 環境で実行します。タグの push だけでは公開されません。
+
+### この Mac が使えるとき
+
+Apple Silicon の Mac で、上記の仮想環境かセットアップ済みの Koe と、認証済みの GitHub CLI を使います。
+
+```sh
+scripts/release.sh              # HEAD のテスト、ビルド、ZIP 展開と署名の検証
+scripts/release.sh --publish    # 同じ検証後、タグと GitHub Release を公開
+```
+
+公開にはリモートと一致するクリーンな main が必要です。スクリプトは公開後に配布ファイルを再取得し、ローカルで計算した SHA-256 と照合します。途中で失敗したら、既存のタグと Release を確認し、公開済みのファイルは上書きしません。
+
+### この Mac が使えないとき
+
+GitHub ホストのランナーで公開するには、テスト済みの main で次の手順を実行します。ローカル公開を行った版には実行しません。
+
+```sh
+tag=vX.Y.Z  # 実際のバージョンに置き換える
+git tag "$tag"
+git push origin "refs/tags/$tag"
+gh workflow run release.yml --ref "$tag" --repo Mkamono/koe
+```
+
+どちらの方法でも、公開後は [dot の更新手順](https://github.com/Mkamono/dot#自作アプリの更新) に沿ってバージョンと SHA-256 を同期し、Mac で適用と動作確認を行います。
 
 ## 使用技術
 
