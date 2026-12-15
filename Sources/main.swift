@@ -169,7 +169,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         insertion = target
         lostAt = nil
         indicator.start(pid:target.pid) { [weak recording = capture] in recording?.meterLevel() ?? 0 }
-        show("録音中・Control 2回で停止", .recording)
+        show("録音中・Control 1回で停止", .recording)
     }
 
     private func preserveFinal(_ text: String, _ session: Insertion?) {
@@ -209,7 +209,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note:Notification) {
         let menu = NSMenu()
         menu.addItem(info)
-        for (name,action) in [("録音開始・停止    ⌃×2 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
+        for (name,action) in [("開始 ⌃×2・停止 ⌃×1 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
             menu.addItem(withTitle:name, action:action, keyEquivalent:"").target = self
         }
         for item in [recover,discard] {
@@ -228,7 +228,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             return noErr
         },1,&spec,nil,nil)
         let result = RegisterEventHotKey(UInt32(kVK_ANSI_V),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x4b6f6521,id:1),GetApplicationEventTarget(),0,&hotkey)
-        if result != noErr { menu.item(at:1)?.title = "録音開始・停止    ⌃×2" }
+        if result != noErr { menu.item(at:1)?.title = "開始 ⌃×2・停止 ⌃×1" }
         controlShortcut.install(for: self)
         worker.executableURL = URL(fileURLWithPath:"/bin/bash")
         worker.arguments = [Bundle.main.path(forResource:"run",ofType:"sh")!]
@@ -322,7 +322,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         lostAt = nil
         resumeAt = 0
         startWatching()
-        show(draft != nil ? "下書きに録音中" : "録音中・Control 2回で停止", .recording)
+        show(draft != nil ? "下書きに録音中" : "録音中・Control 1回で停止", .recording)
         let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
         RunLoop.main.add(tick,forMode:.common)

@@ -49,6 +49,12 @@ func checkGesture(_ events: [(ControlGesture.Input, Double)], active: Bool = fal
 }
 let tap: [(ControlGesture.Input, Double)] = [(.down,0),(.up,0.07)]
 let twice = tap + [(.down,0.16)]
+checkGesture(tap, active:true, expected:[.stop])
+checkGesture([(.down,0)], active:true, expected:[])
+checkGesture([(.down,0),(.other,0.03),(.up,0.12)], active:true, expected:[])
+checkGesture([(.down,0),(.other,0.1),(.up,0.15),(.down,0.2),(.up,0.3)], active:true, expected:[.stop])
+checkGesture(twice + [(.up,0.22),(.down,0.7),(.up,0.8)], expected:[.start,.stop])
+checkGesture(twice + [(.arm,0.24),(.up,0.27),(.down,0.7),(.up,0.8)], expected:[.start,.stop])
 checkGesture(tap, expected: [])
 checkGesture(twice + [(.up,0.22)], expected: [.start])
 checkGesture(twice + [(.arm,0.235),(.up,0.29)], expected: [.start])
