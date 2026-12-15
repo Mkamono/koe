@@ -34,7 +34,7 @@ file="Koe-$version-arm64.zip"
   shasum -a 256 "$file" > "$file.sha256"
   ditto -x -k "$file" unpacked
   codesign --verify --strict unpacked/Koe.app
-  lipo -verify_arch arm64 unpacked/Koe.app/Contents/MacOS/Koe
+  lipo unpacked/Koe.app/Contents/MacOS/Koe -verify_arch arm64
   [[ $(plutil -extract CFBundleShortVersionString raw unpacked/Koe.app/Contents/Info.plist) == "$version" ]]
   cat "$file.sha256"
 )
