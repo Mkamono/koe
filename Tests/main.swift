@@ -32,3 +32,32 @@ for state in MenuIcon.allCases {
     precondition(icon.accessibilityDescription == "Koe")
 }
 print("Menu icon states OK")
+
+func checkGesture(_ events: [(ControlGesture.Input, Double)], active: Bool = false,
+                  expected: [ControlGesture.Action]) {
+    var gesture = ControlGesture()
+    var recording = active
+    var actions = [ControlGesture.Action]()
+    for (event, time) in events {
+        let action = gesture.handle(event, at: time, recording: recording)
+        if action == .start || action == .stop {
+            actions.append(action)
+            recording = action == .start
+        }
+    }
+    precondition(actions == expected, "Unexpected gesture actions: \(actions)")
+}
+let tap: [(ControlGesture.Input, Double)] = [(.down,0),(.up,0.07)]
+let twice = tap + [(.down,0.16)]
+checkGesture(tap, expected: [])
+checkGesture(twice + [(.up,0.22)], expected: [.start])
+checkGesture(twice + [(.arm,0.235),(.up,0.29)], expected: [.start])
+checkGesture(twice + [(.arm,0.235),(.up,1.1)], expected: [.start,.stop])
+checkGesture(twice + [(.arm,0.235),(.other,0.6),(.up,1.1)], expected: [.start,.stop])
+checkGesture(twice + [(.up,0.22)], active:true, expected: [.stop])
+checkGesture(twice + [(.up,1.1)], active:true, expected: [.stop])
+checkGesture(tap + [(.down,0.6),(.up,0.7)], expected: [])
+checkGesture([(.down,0),(.up,0.5),(.down,0.6),(.up,0.7)], expected: [])
+checkGesture(twice + [(.other,0.19),(.up,0.21)], expected: [])
+checkGesture(tap + [(.other,0.1),(.down,0.14),(.up,0.18)], expected: [])
+print("Control gestures OK")

@@ -51,6 +51,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     let indicator = Indicator()
     let info = NSMenuItem()
     let worker = Process(), input = Pipe(), output = Pipe()
+    let controlShortcut = ControlShortcut()
     var hotkey: EventHotKeyRef?
     var capture: Capture?
     var preview: Timer?
@@ -85,7 +86,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note:Notification) {
         let menu = NSMenu()
         menu.addItem(info)
-        for (name,action) in [("録音開始・停止    ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
+        for (name,action) in [("録音開始・停止    ⌃×2 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
             menu.addItem(withTitle:name, action:action, keyEquivalent:"").target = self
         }
         contextMenu.target = self
@@ -99,7 +100,8 @@ final class Koe: NSObject, NSApplicationDelegate {
             return noErr
         },1,&spec,nil,nil)
         let result = RegisterEventHotKey(UInt32(kVK_ANSI_V),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x4b6f6521,id:1),GetApplicationEventTarget(),0,&hotkey)
-        if result != noErr { menu.item(at:1)?.title = "録音開始・停止（キー競合）" }
+        if result != noErr { menu.item(at:1)?.title = "録音開始・停止    ⌃×2" }
+        controlShortcut.install(for: self)
         worker.executableURL = URL(fileURLWithPath:"/bin/bash")
         worker.arguments = [Bundle.main.path(forResource:"run",ofType:"sh")!]
         worker.standardInput = input
@@ -134,6 +136,10 @@ final class Koe: NSObject, NSApplicationDelegate {
         if ready && capture == nil { show(ok ? "入力権限あり" : "アクセシビリティを許可してください", ok ? .idle : .error) }
     }
     @objc func toggle() {
+        controlShortcut.reset()
+        toggleRecording()
+    }
+    func toggleRecording() {
         guard ready else { return }
         if let capture {
             ready = false
@@ -146,7 +152,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         }
         guard AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else {
             AVCaptureDevice.requestAccess(for:.audio) { ok in
-                DispatchQueue.main.async { self.show(ok ? "もう一度 ⌃⌥V で録音" : "マイク権限が必要です", ok ? .idle : .error) }
+                DispatchQueue.main.async { self.show(ok ? "もう一度 Control 2回で録音" : "マイク権限が必要です", ok ? .idle : .error) }
             }
             return
         }
@@ -170,7 +176,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         indicator.start(pid:insertion?.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
         committed = ""
         segmentFailed = false
-        show(insertion == nil ? "入力権限なし・録音のみ" : "録音中・⌃⌥V で停止", .recording)
+        show(insertion == nil ? "入力権限なし・録音のみ" : "録音中・Control 2回で停止", .recording)
         let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
         RunLoop.main.add(tick,forMode:.common)
@@ -202,7 +208,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         if let message = obj["setup"] as? String {show(message);return}
         if obj["ready"] != nil {
             ready = true
-            show("⌃⌥V で録音・" + permissions,AXIsProcessTrusted() && AVCaptureDevice.authorizationStatus(for:.audio) != .denied ? .idle : .error)
+            show("Control 2回で録音・" + permissions,AXIsProcessTrusted() && AVCaptureDevice.authorizationStatus(for:.audio) != .denied ? .idle : .error)
             return
         }
         guard let kind = inFlight else {return}
