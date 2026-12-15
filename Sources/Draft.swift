@@ -16,7 +16,7 @@ final class Draft: NSObject {
     private var completed = false
     var allowSelection = true
     var onDestination: ((Insertion,String,Bool)->Void)?
-    var onTerminalReturn: ((UUID) -> Void)?
+    var onTerminalReturn: ((SubmissionToken) -> Void)?
     private var terminalTap: CFMachPort?
     private var terminalPID: pid_t?
     private var submission = TerminalReturn()
@@ -163,7 +163,7 @@ final class Draft: NSObject {
         // Never wait for AX or post keyboard events inside the event tap.
         let original = candidate
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.submission.id == id, self.terminalPID == pid else { return }
+            guard let self, self.submission.id === id, self.terminalPID == pid else { return }
             guard let target = original, target.mode == .terminal, target.pid == pid,
                   !self.panel.isKeyWindow, !target.hasSelection, target.stillFocused else {
                 self.cancelSubmission()
@@ -178,8 +178,8 @@ final class Draft: NSObject {
         return true
     }
 
-    func submitFinal(_ id: UUID, text: String?, completion: @escaping (Bool) -> Void) {
-        guard submission.id == id else { completion(false); return }
+    func submitFinal(_ id: SubmissionToken, text: String?, completion: @escaping (Bool) -> Void) {
+        guard submission.id === id else { completion(false); return }
         guard let text, let target = submitting, !panel.isKeyWindow,
               target.stillFocused, !target.hasSelection else {
             cancelSubmission()

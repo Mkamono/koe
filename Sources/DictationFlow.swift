@@ -1,12 +1,15 @@
 import Cocoa
 
+// Identity lasts only until the corresponding audio boundary is consumed.
+final class SubmissionToken {}
+
 struct TerminalReturn {
-    private(set) var id: UUID?
+    private(set) var id: SubmissionToken?
     var pending: Bool { id != nil }
 
     mutating func begin(_ text: String, repeating: Bool) -> Bool {
         guard !pending, !repeating, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
-        id = UUID()
+        id = SubmissionToken()
         return true
     }
 
@@ -47,13 +50,13 @@ struct DictationFlow {
         let uncertain: Bool
         let transfer: Bool
         let preview: String
-        let terminal: UUID?
+        let terminal: SubmissionToken?
     }
     private var cuts: [Cut] = []
-    private(set) var terminalResult: (id: UUID, text: String?)?
+    private(set) var terminalResult: (id: SubmissionToken, text: String?)?
     var awaitingBoundary: Bool { !cuts.isEmpty }
 
-    mutating func submitTerminal(_ id: UUID) {
+    mutating func submitTerminal(_ id: SubmissionToken) {
         cuts.append(Cut(written: "", uncertain: false, transfer: false, preview: visible, terminal: id))
         visible = ""
     }
