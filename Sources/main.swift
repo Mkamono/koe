@@ -56,6 +56,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     var capture: Capture?
     var preview: Timer?
     var insertion: Insertion?
+    var draft: Draft?
     var inFlight: Segments.Kind?
     var committed = ""
     var segmentFailed = false
@@ -109,6 +110,8 @@ final class Koe: NSObject, NSApplicationDelegate {
         worker.terminationHandler = { _ in DispatchQueue.main.async {
             self.indicator.hide()
             self.preview?.invalidate()
+            self.draft?.dismiss()
+            self.draft = nil
             self.capture?.engine.stop()
             self.capture = nil
             self.ready = false
@@ -143,11 +146,15 @@ final class Koe: NSObject, NSApplicationDelegate {
         guard ready else { return }
         if let capture {
             ready = false
-            indicator.finish()
+            if let draft { draft.finishing() } else { indicator.finish() }
             show("認識中")
             preview?.invalidate()
             capture.finish()
             pump()
+            return
+        }
+        if draft != nil {
+            show("下書きを転記するか破棄してください")
             return
         }
         guard AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else {
@@ -173,10 +180,15 @@ final class Koe: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        indicator.start(pid:insertion?.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
+        if insertion?.hasDestination == true {
+            indicator.start(pid:insertion?.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
+        } else {
+            insertion = nil
+            openDraft()
+        }
         committed = ""
         segmentFailed = false
-        show(insertion == nil ? "入力権限なし・録音のみ" : "録音中・Control 2回で停止", .recording)
+        show(draft != nil ? "下書きに録音中" : "録音中・Control 2回で停止", .recording)
         let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
         RunLoop.main.add(tick,forMode:.common)
@@ -184,7 +196,7 @@ final class Koe: NSObject, NSApplicationDelegate {
 
     // One response at a time. On stop drain all completed segments before the tail.
     func pump() {
-        guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:insertion?.stopped == false) else { return }
+        guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:draft != nil || insertion?.stopped == false) else { return }
         inFlight = request.kind
         var packet = Data(request.packet.prefix(8))
         var count = UInt32(context.count)
@@ -216,7 +228,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         let fragment = obj["text"] as? String
         if kind == .preview {
             if ready, let fragment, !fragment.isEmpty {
-                insertion?.update(committed + fragment,final:false) {}
+                previewText(committed + fragment)
             }
             if !ready { pump() }
             return
@@ -225,7 +237,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         else { segmentFailed = true }
         if kind == .commit {
             if ready && !segmentFailed && !committed.isEmpty {
-                insertion?.update(committed,final:false) {}
+                previewText(committed)
             }
             pump()
             return
@@ -235,12 +247,61 @@ final class Koe: NSObject, NSApplicationDelegate {
         let text = committed
         committed = ""
         if segmentFailed {
+            draft?.dismiss()
+            draft = nil
             last = text
             ready = true
             show("一部の認識に失敗・辞書を確認", .error)
             return
         }
         last = text
+        if let draft {
+            ready = true
+            if text.isEmpty {
+                draft.dismiss()
+                self.draft = nil
+                show("発話なし・入力しませんでした")
+            } else {
+                draft.finish(text)
+                show("下書き・入力欄を選ぶと転記します")
+            }
+            return
+        }
+        finishInsertion(text)
+    }
+
+    private func previewText(_ text:String) {
+        if let draft { draft.update(text) }
+        else { insertion?.update(text,final:false) {} }
+    }
+
+    private func openDraft() {
+        let panel = Draft()
+        draft = panel
+        panel.onStop = { [weak self] in self?.toggle() }
+        panel.onDiscard = { [weak self] in
+            self?.draft = nil
+            self?.last = ""
+            self?.show("下書きを破棄しました")
+        }
+        panel.onDestination = { [weak self] target,text,completed in
+            guard let self else {return}
+            self.draft = nil
+            self.insertion = target
+            if completed {
+                self.ready = false
+                self.last = text
+                self.finishInsertion(text)
+            } else if let recording = self.capture {
+                self.indicator.start(pid:target.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
+                self.show("録音中・Control 2回で停止", .recording)
+                if !text.isEmpty { target.update(text,final:false) {} }
+            }
+        }
+        panel.start()
+    }
+
+    private func finishInsertion(_ text:String) {
         guard let session = insertion else {
             ready = true
             show("入力権限なし・結果をコピーできます", .error)
@@ -257,6 +318,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         }
     }
     @objc func copyLast() {
+        let last = draft?.value ?? self.last
         guard !last.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(last,forType:.string)

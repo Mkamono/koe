@@ -25,6 +25,8 @@ func focused(_ pid: pid_t) -> AXUIElement? {
 final class Insertion {
     let pid: pid_t
     private var element: AXUIElement?
+    var hasDestination: Bool { element != nil && !stopped }
+    var stillFocused: Bool { matches(anchor,initialLength,"") }
     private var anchor = 0
     private var initialLength = 0
     private(set) var written = ""
@@ -41,6 +43,10 @@ final class Insertion {
               !secure(node), let r = selection(node), r.location >= 0 else { return }
         guard let role = attribute(node,"AXRole") as? String,
               ["AXTextArea","AXTextField","AXComboBox","AXSearchField"].contains(role) else { return }
+        var writable:DarwinBoolean = false
+        let canSet = AXUIElementIsAttributeSettable(node,"AXSelectedTextRange" as CFString,&writable)
+        if canSet == .success && !writable.boolValue { return }
+        if attribute(node,"AXEnabled") as? Bool == false { return }
         element = node
         anchor = r.location
         initialLength = r.length
