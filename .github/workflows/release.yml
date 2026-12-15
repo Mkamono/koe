@@ -14,7 +14,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: python3 -m pip install --only-binary=:all: espeakng-loader==0.2.4 rapidfuzz==3.14.7
+      - run: |
+          python3 -m pip install --only-binary=:all:  espeakng-loader==0.2.4 rapidfuzz==3.14.7
       - run: scripts/test.sh
       - run: scripts/build-app.sh
       - name: Package
