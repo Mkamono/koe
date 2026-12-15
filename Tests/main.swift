@@ -30,6 +30,8 @@ let shortRange = Context.terminalRange(CFRange(location:120,length:30))!
 check(shortRange.location == 120 && shortRange.length == 30)
 let largeRange = Context.terminalRange(CFRange(location:2000,length:6000))!
 check(largeRange.location == 3904 && largeRange.length == 4096)
+check(Context.words("dot Git Hub ID ab dot_abc dot123 @dot") == ["dot","Git","Hub"])
+check(Context.terminalWords("Dot Git Hub dot") == ["dot","Hub","Git"])
 check(Context.terminalWords("terraform GitHub terraform123 Terraform") == ["Terraform","GitHub"])
 let lines = (0..<90).map { "Word" + String(repeating:"a",count:$0 / 10) + String(repeating:"b",count:$0 % 10) }
 let recent = Context.terminalWords(lines.joined(separator:"\n"))

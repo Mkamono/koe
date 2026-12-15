@@ -1,7 +1,7 @@
 import Cocoa
 
 enum Context {
-    static let pattern = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_@])[A-Za-z]{4,32}(?![A-Za-z0-9_@])")
+    static let pattern = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_@])[A-Za-z]{3,32}(?![A-Za-z0-9_@])")
     static func words(_ text: String) -> [String] {
         let input = String(text.prefix(4096)) as NSString
         return pattern.matches(in:input as String,range:NSRange(location:0,length:input.length)).map { input.substring(with:$0.range) }

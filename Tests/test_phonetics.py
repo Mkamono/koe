@@ -23,6 +23,18 @@ class Matching(unittest.TestCase):
                          "Terraform、Kubernetes、Rayvy、GitHub。")
         self.assertEqual(correct("クバネキスを使う", self.pairs), "Kubernetesを使う")
 
+    def test_short_screen_words(self):
+        pairs = candidates("dot Git Hub get net log".split())
+        self.assertEqual(correct("ドット、ギットとハブ。ゲット、ネット、ログ", pairs),
+                         "dot、GitとHub。get、net、log")
+        self.assertEqual(correct("ドットは英語表記", candidates(["Dot"])), "Dotは英語表記")
+        for text in ("ドット絵", "ドット柄", "ドットコム", "ドト", "ダット", "ギト", "ハブー"):
+            self.assertEqual(correct(text, pairs), text)
+        self.assertEqual(correct("ドット", [], pairs), "ドット")
+        self.assertEqual(correct("ハット", candidates(["hat", "hut"])), "ハット")
+        self.assertEqual(correct("ゲット", candidates(["Git"])), "ゲット")
+        self.assertEqual(correct("レイビー", self.pairs + pairs), "Rayvy")
+
     def test_apps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
