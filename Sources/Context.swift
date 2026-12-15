@@ -7,6 +7,46 @@ enum Context {
         return pattern.matches(in:input as String,range:NSRange(location:0,length:input.length)).map { input.substring(with:$0.range) }
     }
 
+    static func terminalRange(_ visible: CFRange) -> CFRange? {
+        guard visible.location >= 0, visible.length > 0,
+              visible.location <= Int.max - visible.length else { return nil }
+        let length = min(visible.length, 4096)
+        return CFRange(location:visible.location + visible.length - length, length:length)
+    }
+
+    static func terminalWords(_ text: String) -> [String] {
+        var seen = Set<String>()
+        var result = [String]()
+        // Prefer the latest output and preserve spelling from its last occurrence.
+        for word in words(text).reversed() where seen.insert(word.lowercased()).inserted {
+            result.append(word)
+            if result.count == 80 { break }
+        }
+        return result
+    }
+
+    // Only the Terminal pane focused at recording start. Never fall back to AXValue.
+    static func terminal(_ pid: pid_t, pane: AXUIElement?) -> [String] {
+        guard let pane, InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier) == .terminal,
+              let current = focused(pid), CFEqual(current,pane), !secure(current) else { return [] }
+        AXUIElementSetMessagingTimeout(current,0.08)
+        var role: CFTypeRef?
+        var visible: CFTypeRef?
+        var range = CFRange()
+        guard AXUIElementCopyAttributeValue(current,"AXRole" as CFString,&role) == .success,
+              role as? String == "AXTextArea",
+              AXUIElementCopyAttributeValue(current,"AXVisibleCharacterRange" as CFString,&visible) == .success,
+              let visible, CFGetTypeID(visible) == AXValueGetTypeID(),
+              AXValueGetValue(visible as! AXValue,.cfRange,&range),
+              var bounded = terminalRange(range),
+              let query = AXValueCreate(.cfRange,&bounded) else { return [] }
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(current,"AXStringForRange" as CFString,query,&value) == .success,
+              let text = value as? String, text.utf16.count <= bounded.length,
+              let still = focused(pid), CFEqual(still,pane), !secure(still) else { return [] }
+        return terminalWords(text)
+    }
+
     // Read static labels in one window only. Never walk editable or secure controls.
     static func scan(_ pid:pid_t) -> [String] {
         let app = AXUIElementCreateApplication(pid)

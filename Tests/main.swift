@@ -15,6 +15,18 @@ precondition(!submission.take())
 precondition(submission.begin("次の文", repeating:false))
 _ = submission.take() // Interrupted by a manual edit.
 precondition(!submission.take())
+precondition(Context.terminalRange(CFRange(location:0,length:0)) == nil)
+precondition(Context.terminalRange(CFRange(location:-1,length:20)) == nil)
+precondition(Context.terminalRange(CFRange(location:Int.max,length:2)) == nil)
+let shortRange = Context.terminalRange(CFRange(location:120,length:30))!
+precondition(shortRange.location == 120 && shortRange.length == 30)
+let largeRange = Context.terminalRange(CFRange(location:2000,length:6000))!
+precondition(largeRange.location == 3904 && largeRange.length == 4096)
+precondition(Context.terminalWords("terraform GitHub terraform123 Terraform") == ["Terraform","GitHub"])
+let lines = (0..<90).map { "Word" + String(repeating:"a",count:$0 / 10) + String(repeating:"b",count:$0 % 10) }
+let recent = Context.terminalWords(lines.joined(separator:"\n"))
+precondition(recent.count == 80 && recent.first == lines.last && !recent.contains(lines[0]))
+print("Terminal visible range and recent words OK")
 let terminal = InputMode(bundleID:"com.apple.Terminal")
 precondition(terminal == .terminal)
 precondition(!terminal.accepts(final:false,selected:false))

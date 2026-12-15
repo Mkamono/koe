@@ -300,9 +300,11 @@ final class Koe: NSObject, NSApplicationDelegate {
         do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
         context = Data("[]".utf8)
-        if contextMenu.state == .on, let pid, insertion != nil {
+        if contextMenu.state == .on, let pid, let insertion {
+            let terminal = insertion.mode == .terminal
+            let pane = terminal ? focused(pid) : nil
             scanner.async { [weak recording] in
-                let terms = Context.scan(pid)
+                let terms = terminal ? Context.terminal(pid,pane:pane) : Context.scan(pid)
                 DispatchQueue.main.async {
                     guard let recording, self.capture === recording, self.contextMenu.state == .on,
                           let data = try? JSONEncoder().encode(terms) else {return}
