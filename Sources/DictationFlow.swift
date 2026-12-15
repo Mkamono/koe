@@ -1,16 +1,17 @@
 import Cocoa
 
 struct TerminalReturn {
-    private(set) var pending = false
+    private(set) var id: UUID?
+    var pending: Bool { id != nil }
 
     mutating func begin(_ text: String, repeating: Bool) -> Bool {
         guard !pending, !repeating, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
-        pending = true
+        id = UUID()
         return true
     }
 
     mutating func take() -> Bool {
-        defer { pending = false }
+        defer { id = nil }
         return pending
     }
 
@@ -46,15 +47,23 @@ struct DictationFlow {
         let uncertain: Bool
         let transfer: Bool
         let preview: String
+        let terminal: UUID?
     }
     private var cuts: [Cut] = []
+    private(set) var terminalResult: (id: UUID, text: String?)?
+    var awaitingBoundary: Bool { !cuts.isEmpty }
+
+    mutating func submitTerminal(_ id: UUID) {
+        cuts.append(Cut(written: "", uncertain: false, transfer: false, preview: visible, terminal: id))
+        visible = ""
+    }
     private var committed = ""
     private(set) var visible = ""
     private(set) var recovery = ""
     private(set) var failed = false
 
     mutating func cut(written: String, uncertain: Bool, transfer: Bool) {
-        cuts.append(Cut(written: written, uncertain: uncertain, transfer: transfer, preview: visible))
+        cuts.append(Cut(written: written, uncertain: uncertain, transfer: transfer, preview: visible, terminal: nil))
         visible = ""
     }
 
@@ -74,6 +83,7 @@ struct DictationFlow {
 
     @discardableResult
     mutating func accept(_ kind: Segments.Kind, _ fragment: String?) -> String? {
+        terminalResult = nil
         if kind == .preview {
             guard cuts.isEmpty, let fragment, !fragment.isEmpty else { return nil }
             visible = committed + fragment
@@ -82,6 +92,16 @@ struct DictationFlow {
         if let fragment { committed += fragment } else { failed = true }
         if kind == .boundary {
             let cut = cuts.removeFirst()
+            if let id = cut.terminal {
+                // Only the worker's corrected boundary result may execute. A missing
+                // tail must not submit an earlier, already committed command prefix.
+                let missingTail = fragment == "" && cut.preview != committed && cut.preview.hasPrefix(committed)
+                let valid = !failed && !missingTail && !committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                terminalResult = (id, valid ? committed : nil)
+                if !valid { preserve(cut.preview.isEmpty ? committed : cut.preview) }
+                committed = ""
+                return nil
+            }
             let text = committed.isEmpty ? cut.preview : committed
             committed = ""
             if cut.uncertain || !text.hasPrefix(cut.written) {

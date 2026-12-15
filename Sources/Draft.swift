@@ -16,7 +16,7 @@ final class Draft: NSObject {
     private var completed = false
     var allowSelection = true
     var onDestination: ((Insertion,String,Bool)->Void)?
-    var onTerminalReturn: ((Insertion, String) -> Void)?
+    var onTerminalReturn: ((UUID) -> Void)?
     private var terminalTap: CFMachPort?
     private var terminalPID: pid_t?
     private var submission = TerminalReturn()
@@ -158,26 +158,46 @@ final class Draft: NSObject {
             return false
         }
         let text = value
-        guard submission.begin(text, repeating:event.getIntegerValueField(.keyboardEventAutorepeat) != 0) else { return true }
+        guard submission.begin(text, repeating:event.getIntegerValueField(.keyboardEventAutorepeat) != 0),
+              let id = submission.id else { return true }
         // Never wait for AX or post keyboard events inside the event tap.
         let original = candidate
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.submission.pending, self.terminalPID == pid else { return }
+            guard let self, self.submission.id == id, self.terminalPID == pid else { return }
             guard let target = original, target.mode == .terminal, target.pid == pid,
-                  !self.panel.isKeyWindow, !target.hasSelection, target.stillFocused,
-                  self.value == text else {
+                  !self.panel.isKeyWindow, !target.hasSelection, target.stillFocused else {
                 self.cancelSubmission()
                 self.title.stringValue = "送信保留　入力先と下書きを確認してください"
                 return
             }
             self.submitting = target
             self.candidate = nil
-            self.onTerminalReturn?(target, text)
+            self.title.stringValue = "音声を確定して送信中…"
+            self.onTerminalReturn?(id)
         }
         return true
     }
 
-    func completeSubmission(_ target: Insertion, text: String) -> Bool {
+    func submitFinal(_ id: UUID, text: String?, completion: @escaping (Bool) -> Void) {
+        guard submission.id == id else { completion(false); return }
+        guard let text, let target = submitting, !panel.isKeyWindow,
+              target.stillFocused, !target.hasSelection else {
+            cancelSubmission()
+            completion(false)
+            return
+        }
+        let payload = target.mode.payload(text)
+        guard !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            cancelSubmission()
+            completion(false)
+            return
+        }
+        target.update(payload, final:true) { [weak self] in
+            completion(self?.completeSubmission(target, text:payload) == true)
+        }
+    }
+
+    private func completeSubmission(_ target: Insertion, text: String) -> Bool {
         guard submitting === target, submission.take() else { return false }
         submitting = nil
         return !panel.isKeyWindow && target.submitVerified(text)
@@ -191,6 +211,9 @@ final class Draft: NSObject {
             let mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
             if mode == .terminal {
                 let listening = listen(pid)
+                if let submitting, !submitting.updating, !submitting.stillFocused {
+                    cancelSubmission()
+                }
                 if !submission.pending {
                     candidate = listening ? Insertion(pid) : nil
                     title.stringValue = listening && candidate?.hasDestination == true && candidate?.hasSelection == false

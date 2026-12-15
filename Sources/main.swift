@@ -365,9 +365,23 @@ final class Koe: NSObject, NSApplicationDelegate {
         let fragment = obj["text"] as? String
         let result = flow.accept(kind,fragment)
         refreshRecovery()
+        if let result = flow.terminalResult {
+            let text = ready && !escaped ? result.text : nil
+            let finished: (Bool) -> Void = { [weak self] sent in
+                guard let self else { return }
+                if !sent {
+                    if let text = result.text { self.preserved(text) }
+                    self.show("未送信・保留した下書きを確認してください", .error)
+                } else {
+                    self.show("送信しました・録音中", .recording)
+                }
+            }
+            if let draft { draft.submitFinal(result.id, text:text, completion:finished) }
+            else { finished(false) }
+        }
         if kind != .final {
             if ready, !flow.failed, let result, !result.isEmpty { previewText(result) }
-            if !ready || kind != .preview { pump() }
+            if !ready || kind != .preview || flow.awaitingBoundary { pump() }
             return
         }
         capture = nil
@@ -424,24 +438,13 @@ final class Koe: NSObject, NSApplicationDelegate {
         let panel = Draft()
         panel.allowSelection = !continuing
         draft = panel
-        panel.onTerminalReturn = { [weak self, weak panel] target, visible in
+        panel.onTerminalReturn = { [weak self, weak panel] id in
             guard let self, let panel, self.draft === panel, self.ready,
                   !self.escaped, let capture = self.capture else { return }
-            // Freeze what was visible at Return. A delayed correction must never execute.
-            self.flow.cut(written:visible, uncertain:false, transfer:false)
+            self.flow.submitTerminal(id)
             capture.boundary()
             panel.update("")
             self.pump()
-            let text = target.mode.payload(visible)
-            target.update(text, final:true) { [weak self, weak panel] in
-                guard let self else { return }
-                if panel?.completeSubmission(target, text:text) != true {
-                    self.preserved(visible)
-                    self.show("未送信・ターミナルの入力を確認してください", .error)
-                } else {
-                    self.show("送信しました・録音中", .recording)
-                }
-            }
         }
         panel.onStop = { [weak self] in self?.toggle() }
         panel.onDiscard = { [weak self] in
