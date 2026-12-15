@@ -1,9 +1,10 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Resources"))
 from speech_gate import sustained
-from phonetics import candidates, correct
+from phonetics import app_names, candidates, correct
 
 
 class SpeechGateTests(unittest.TestCase):
@@ -21,6 +22,24 @@ class Matching(unittest.TestCase):
         self.assertEqual(correct("テラフォーム、クバネティス、レイビー、ギットハブ。", self.pairs),
                          "Terraform、Kubernetes、Rayvy、GitHub。")
         self.assertEqual(correct("クバネキスを使う", self.pairs), "Kubernetesを使う")
+
+    def test_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("Vivaldi.app", "Codex.app", "Other.bundle", "Test123.app"):
+                (root / name).mkdir()
+            (root / "File.app").touch()
+            names = app_names([root, root, root / "missing"])
+            self.assertEqual(names, ["Codex", "Vivaldi"])
+        apps = candidates(names)
+        self.assertEqual(correct("レイビー", [], candidates(["Rayvy"])), "Rayvy")
+        for term in ("ビバルディ", "ヴィヴァルディ"):
+            self.assertEqual(correct(term + "も", [], apps), "Vivaldiも")
+            self.assertEqual(correct(term, candidates(["vivaldi"]), apps), "Vivaldi")
+        self.assertEqual(correct("コーデックス", [], apps), "Codex")
+        self.assertEqual(correct("ビバルディ", candidates(["Vivaldi"])), "Vivaldi")
+        self.assertEqual(correct("ビバルディ", [], apps + [("bibrdi", "Other")]), "ビバルディ")
+        self.assertEqual(correct("ビバルディブラウザ", [], apps), "ビバルディブラウザ")
 
     def test_reject(self):
         for term in ("レベル", "ルビー", "英語", "GitHub", "カメラ", "レイビーショップ"):

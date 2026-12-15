@@ -21,12 +21,24 @@ def key(text, language):
     if not value:
         return ""
     latin = re.sub("[^a-z]", "", value.decode().translate(mapping))
-    return re.sub(r"(.)\1+", r"\1", latin)
+    return re.sub(r"(.)\1+", r"\1", latin.replace("l", "r"))
 
 
-def candidates(words):
+def app_names(folders):
+    names = {}
+    for folder in folders:
+        try:
+            for path in sorted(folder.glob("*.app")):
+                if re.fullmatch("[A-Za-z]{4,32}", path.stem) and path.is_dir():
+                    names.setdefault(path.stem.lower(), path.stem)
+        except OSError:
+            continue
+    return list(names.values())[:256]
+
+
+def candidates(words, limit=80):
     pairs = []
-    for word in words[:80]:
+    for word in words[:limit]:
         if re.fullmatch("[A-Za-z]{4,32}", word):
             sound = key(word, b"en-us")
             if len(sound) >= 4:
@@ -34,8 +46,12 @@ def candidates(words):
     return pairs
 
 
-def correct(text, pairs):
-    if not pairs:
+def consonants(sound):
+    return re.sub("[aeiou]", "", sound)
+
+
+def correct(text, pairs, apps=()):
+    if not pairs and not apps:
         return text
 
     def replace(match):
@@ -45,7 +61,19 @@ def correct(text, pairs):
         sound = key(word, b"ja")
         if len(sound) < 5:
             return word
-        ranked = sorted((Levenshtein.distance(sound, other), name) for other, name in pairs)
+        # App names lack screen context. Require the same consonants and
+        # allow one extra vowel for longer Japanese transliterations.
+        skeleton = consonants(sound)
+        scores = [(Levenshtein.distance(sound, other), name) for other, name in pairs]
+        for other, name in apps:
+            if sound != other and (len(skeleton) < 3 or consonants(other) != skeleton):
+                continue
+            distance = Levenshtein.distance(sound, other)
+            scores = [(cost, word) for cost, word in scores if word.lower() != name.lower()]
+            scores.append((max(0, distance - int(len(skeleton) >= 4)), name))
+        if not scores:
+            return word
+        ranked = sorted(scores)
         cost, best = ranked[0]
         if cost > min(3, len(sound) // 4) or (len(ranked) > 1 and ranked[1][0] - cost < 2):
             return word

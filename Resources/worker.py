@@ -19,6 +19,9 @@ model = load(sys.argv[1])
 words = []
 pairs = []
 
+apps = None
+
+
 def recognize(samples):
     if not gate.accepts(samples):
         return ""
@@ -30,9 +33,13 @@ def recognize(samples):
         for source in sorted(terms, key=len, reverse=True):
             if source:
                 text = text.replace(source, terms[source])
-    if phonetics and pairs:
+    global apps
+    if phonetics and words is not None:
         try:
-            return phonetics.correct(text, pairs)
+            if apps is None:
+                names = phonetics.app_names([Path("/Applications"), Path.home() / "Applications"])
+                apps = phonetics.candidates(names, limit=256)
+            return phonetics.correct(text, pairs, apps)
         except Exception:
             pass
     return text
@@ -47,7 +54,7 @@ while header := sys.stdin.buffer.read(12):
     if current != words:
         words = current
         try:
-            pairs = phonetics.candidates(words) if phonetics else []
+            pairs = phonetics.candidates(words) if phonetics and words else []
         except Exception:
             pairs = []
     if size == rate == 0:

@@ -192,7 +192,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     var last = ""
     var context = Data("[]".utf8)
     let scanner = DispatchQueue(label:"koe.context",qos:.userInitiated)
-    let contextMenu = NSMenuItem(title:"画面の英単語で補正",action:#selector(toggleContext),keyEquivalent:"")
+    let contextMenu = NSMenuItem(title:"画面の英単語とアプリ名で補正",action:#selector(toggleContext),keyEquivalent:"")
     @objc func toggleContext() {
         contextMenu.state = contextMenu.state == .on ? .off : .on
         UserDefaults.standard.set(contextMenu.state == .off,forKey:"disableContext")
@@ -333,6 +333,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:true) else { return }
         inFlight = request.kind
         var packet = Data(request.packet.prefix(8))
+        let context = contextMenu.state == .on ? self.context : Data("null".utf8)
         var count = UInt32(context.count)
         withUnsafeBytes(of:&count) {packet.append(contentsOf:$0)}
         packet.append(context)
