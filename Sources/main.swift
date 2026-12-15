@@ -39,6 +39,11 @@ final class Capture {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
     }
+    func boundary() {
+        lock.lock()
+        segments.boundary()
+        lock.unlock()
+    }
     func next(stopping:Bool,preview:Bool) -> Segments.Request? {
         lock.lock()
         defer { lock.unlock() }
@@ -58,8 +63,125 @@ final class Koe: NSObject, NSApplicationDelegate {
     var insertion: Insertion?
     var draft: Draft?
     var inFlight: Segments.Kind?
-    var committed = ""
-    var segmentFailed = false
+    private var flow = DictationFlow()
+    private var watch: Timer?
+    private var lostAt: TimeInterval?
+    private var resumeAt: TimeInterval = 0
+    private var escaped = false
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private let recover = NSMenuItem(title:"保留した下書きをコピー",action:#selector(copyRecovery),keyEquivalent:"")
+    private let discard = NSMenuItem(title:"保留した下書きを破棄",action:#selector(discardRecovery),keyEquivalent:"")
+
+    private func refreshRecovery() {
+        recover.isHidden = flow.recovery.isEmpty
+        discard.isHidden = flow.recovery.isEmpty
+    }
+    @objc private func copyRecovery() {
+        guard !flow.recovery.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(flow.recovery,forType:.string)
+    }
+    @objc private func discardRecovery() {
+        flow.clearRecovery()
+        refreshRecovery()
+    }
+    private func preserved(_ text: String) {
+        flow.preserve(text)
+        refreshRecovery()
+    }
+
+    private func startWatching() {
+        watch?.invalidate()
+        let timer = Timer(timeInterval:0.10,repeats:true) { [weak self] _ in self?.checkDestination() }
+        watch = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+
+    private func split(transfer: Bool) {
+        guard let capture else { return }
+        flow.cut(written:insertion?.written ?? "", uncertain:insertion?.unverified ?? false, transfer:transfer)
+        capture.boundary()
+        insertion?.cancel()
+        insertion = nil
+        lostAt = nil
+        indicator.hide()
+        pump()
+    }
+
+    func manualInput(enter: Bool) {
+        guard draft == nil, !escaped else { return }
+        // Enter can arrive while the last correction is already being animated.
+        guard capture != nil else {
+            if !ready, let session = insertion {
+                session.cancel()
+                insertion = nil
+                preserveFinal(last, session)
+            }
+            return
+        }
+        if ready {
+            if insertion != nil || enter { split(transfer:false) }
+            resumeAt = now + 0.30
+        } else {
+            // The final packet may already be in flight. Do not queue behind it.
+            escaped = true
+            insertion?.cancel()
+        }
+    }
+
+    func escape() {
+        guard capture != nil else { manualInput(enter:false); return }
+        escaped = true
+        insertion?.cancel()
+        if ready { toggle() }
+    }
+
+    private func checkDestination() {
+        guard ready, capture != nil, draft == nil, !escaped, now >= resumeAt else {return}
+        if let session = insertion {
+            if session.updating { return }
+            if session.stillFocused {
+                if lostAt != nil {
+                    lostAt = nil
+                    if !flow.visible.isEmpty { previewText(flow.visible) }
+                }
+                return
+            }
+            if lostAt == nil { lostAt = now }
+            guard now - (lostAt ?? now) >= 0.30 else { return }
+            split(transfer:true)
+        }
+        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           pid != getpid(), AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
+            let target = Insertion(pid)
+            if target.hasDestination && !target.hasSelection {
+                attach(target)
+                if !flow.visible.isEmpty { previewText(flow.visible) }
+                return
+            }
+        }
+        openDraft(continuing:true)
+        draft?.update(flow.visible)
+        show("下書きに録音中", .recording)
+    }
+
+    private func attach(_ target: Insertion) {
+        insertion = target
+        lostAt = nil
+        indicator.start(pid:target.pid) { [weak recording = capture] in recording?.meterLevel() ?? 0 }
+        show("録音中・Control 2回で停止", .recording)
+    }
+
+    private func preserveFinal(_ text: String, _ session: Insertion?) {
+        let written = session?.written ?? ""
+        let tail = session?.unverified == true || !text.hasPrefix(written)
+            ? text : String(text.dropFirst(written.count))
+        preserved(tail)
+        ready = worker.isRunning
+        show(flow.recovery.isEmpty ? "録音を終了しました" : "保留した下書きをコピーできます")
+    }
+
+
     let writer = DispatchQueue(label:"koe.audio")
     var permissions:String {
         let ax = AXIsProcessTrusted() ? "入力可" : "入力権限なし"
@@ -90,6 +212,11 @@ final class Koe: NSObject, NSApplicationDelegate {
         for (name,action) in [("録音開始・停止    ⌃×2 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
             menu.addItem(withTitle:name, action:action, keyEquivalent:"").target = self
         }
+        for item in [recover,discard] {
+            item.target = self
+            menu.insertItem(item,at:menu.items.count-1)
+        }
+        refreshRecovery()
         contextMenu.target = self
         contextMenu.state = UserDefaults.standard.bool(forKey:"disableContext") ? .off : .on
         menu.insertItem(contextMenu,at:3)
@@ -110,6 +237,8 @@ final class Koe: NSObject, NSApplicationDelegate {
         worker.terminationHandler = { _ in DispatchQueue.main.async {
             self.indicator.hide()
             self.preview?.invalidate()
+            self.watch?.invalidate()
+            self.insertion?.cancel()
             self.draft?.dismiss()
             self.draft = nil
             self.capture?.engine.stop()
@@ -148,6 +277,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             ready = false
             if let draft { draft.finishing() } else { indicator.finish() }
             show("認識中")
+            watch?.invalidate()
             preview?.invalidate()
             capture.finish()
             pump()
@@ -165,7 +295,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         }
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         insertion = AXIsProcessTrusted() ? pid.map(Insertion.init) : nil
-        if IsSecureEventInputEnabled() || insertion?.stopped == true { show("保護された入力欄です", .error); return }
+        if IsSecureEventInputEnabled() || insertion?.stopped == true { insertion = nil; show("保護された入力欄です"); return }
         let recording = Capture()
         do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
@@ -186,8 +316,12 @@ final class Koe: NSObject, NSApplicationDelegate {
             insertion = nil
             openDraft()
         }
-        committed = ""
-        segmentFailed = false
+        flow.restart()
+        last = ""
+        escaped = false
+        lostAt = nil
+        resumeAt = 0
+        startWatching()
         show(draft != nil ? "下書きに録音中" : "録音中・Control 2回で停止", .recording)
         let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
@@ -196,7 +330,7 @@ final class Koe: NSObject, NSApplicationDelegate {
 
     // One response at a time. On stop drain all completed segments before the tail.
     func pump() {
-        guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:draft != nil || insertion?.stopped == false) else { return }
+        guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:true) else { return }
         inFlight = request.kind
         var packet = Data(request.packet.prefix(8))
         var count = UInt32(context.count)
@@ -226,45 +360,49 @@ final class Koe: NSObject, NSApplicationDelegate {
         guard let kind = inFlight else {return}
         inFlight = nil
         let fragment = obj["text"] as? String
-        if kind == .preview {
-            if ready, let fragment, !fragment.isEmpty {
-                previewText(committed + fragment)
-            }
-            if !ready { pump() }
-            return
-        }
-        if let fragment { committed += fragment }
-        else { segmentFailed = true }
-        if kind == .commit {
-            if ready && !segmentFailed && !committed.isEmpty {
-                previewText(committed)
-            }
-            pump()
+        let result = flow.accept(kind,fragment)
+        refreshRecovery()
+        if kind != .final {
+            if ready, !flow.failed, let result, !result.isEmpty { previewText(result) }
+            if !ready || kind != .preview { pump() }
             return
         }
         capture = nil
         context = Data("[]".utf8)
-        let text = committed
-        committed = ""
-        if segmentFailed {
+        let text = result ?? ""
+        if !text.isEmpty { last = text }
+        if escaped || flow.failed {
             draft?.dismiss()
             draft = nil
-            last = text
-            ready = true
-            show("一部の認識に失敗・辞書を確認", .error)
+            preserveFinal(text,insertion)
+            insertion = nil
+            if flow.failed { show("一部の認識に失敗・辞書を確認", .error) }
             return
         }
-        last = text
+        if draft == nil && insertion == nil && !text.isEmpty { openDraft(continuing:true) }
         if let draft {
             ready = true
             if text.isEmpty {
                 draft.dismiss()
                 self.draft = nil
-                show("発話なし・入力しませんでした")
+                show(flow.recovery.isEmpty ? "録音を終了しました" : "保留した下書きをコピーできます")
             } else {
                 draft.finish(text)
                 show("下書き・入力欄を選ぶと転記します")
             }
+            return
+        }
+        guard let session = insertion else { preserveFinal(text,nil); return }
+        if !session.updating, !session.stillFocused, !session.unverified, text.hasPrefix(session.written) {
+            let tail = String(text.dropFirst(session.written.count))
+            insertion = nil
+            session.cancel()
+            ready = true
+            if !tail.isEmpty {
+                openDraft(continuing:true)
+                draft?.finish(tail)
+                show("下書き・入力欄を選ぶと転記します")
+            } else { show("録音を終了しました") }
             return
         }
         finishInsertion(text)
@@ -272,11 +410,16 @@ final class Koe: NSObject, NSApplicationDelegate {
 
     private func previewText(_ text:String) {
         if let draft { draft.update(text) }
-        else { insertion?.update(text,final:false) {} }
+        else if let session = insertion, lostAt == nil {
+            if session.updating || session.stillFocused {
+                session.update(text,final:false) {}
+            } else { checkDestination() }
+        }
     }
 
-    private func openDraft() {
+    private func openDraft(continuing: Bool = false) {
         let panel = Draft()
+        panel.allowSelection = !continuing
         draft = panel
         panel.onStop = { [weak self] in self?.toggle() }
         panel.onDiscard = { [weak self] in
@@ -292,9 +435,8 @@ final class Koe: NSObject, NSApplicationDelegate {
                 self.ready = false
                 self.last = text
                 self.finishInsertion(text)
-            } else if let recording = self.capture {
-                self.indicator.start(pid:target.pid) { [weak recording] in recording?.meterLevel() ?? 0 }
-                self.show("録音中・Control 2回で停止", .recording)
+            } else if self.capture != nil {
+                self.attach(target)
                 if !text.isEmpty { target.update(text,final:false) {} }
             }
         }
@@ -308,12 +450,15 @@ final class Koe: NSObject, NSApplicationDelegate {
             return
         }
         session.update(text,final:true) {
+            guard self.insertion === session else { return }
             self.insertion = nil
             self.ready = self.worker.isRunning
             if session.stopped || session.written != text {
-                self.show("入力未完了・全文をコピーできます", .error)
+                self.preserveFinal(text,session)
+            } else if !self.flow.recovery.isEmpty {
+                self.show("保留した下書きをコピーできます")
             } else if text.isEmpty {
-                self.show("発話なし・入力しませんでした")
+                self.show("録音を終了しました")
             } else { self.show("入力しました") }
         }
     }

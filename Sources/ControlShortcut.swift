@@ -26,6 +26,14 @@ final class ControlShortcut {
     private func receive(_ event: NSEvent) {
         // Our own Unicode injection must not interrupt a double tap while dictating.
         if event.type == .keyDown, event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
+        if event.type == .keyDown, let owner, owner.capture != nil || !owner.ready {
+            switch DictationKey(event.keyCode, modifiers:event.modifierFlags) {
+            case .escape: owner.escape()
+            case .enter: owner.manualInput(enter:true)
+            case .edit: owner.manualInput(enter:false)
+            case .ignore: break
+            }
+        }
         guard event.type == .flagsChanged, event.keyCode == 59 || event.keyCode == 62 else {
             process(.other, at: event.timestamp)
             return

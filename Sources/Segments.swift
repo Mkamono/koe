@@ -2,13 +2,13 @@ import Foundation
 
 // Accessed under Capture.lock. Each tap buffer is appended exactly once.
 struct Segments {
-    enum Kind { case preview, commit, final }
+    enum Kind { case preview, commit, boundary, final }
     struct Request {
         let kind: Kind
         let packet: Data
     }
     private var audio = Data()
-    private var complete: [Data] = []
+    private var complete: [(Kind, Data)] = []
     private var quietFrames = 0
     private var quietest: Float = .infinity
     private var cut = 0
@@ -26,8 +26,17 @@ struct Segments {
         let pause = frames >= 5 * rate && quietFrames >= rate / 3
         guard pause || frames >= 14 * rate else { return }
         let split = pause ? audio.count : (cut > 0 ? cut : audio.count)
-        complete.append(audio.prefix(split))
+        complete.append((.commit, audio.prefix(split)))
         audio = Data(audio.dropFirst(split))
+        quietFrames = 0
+        quietest = .infinity
+        cut = 0
+        sent = 0
+    }
+
+    mutating func boundary() {
+        complete.append((.boundary, audio))
+        audio = Data()
         quietFrames = 0
         quietest = .infinity
         cut = 0
@@ -38,8 +47,7 @@ struct Segments {
         let kind: Kind
         let chunk: Data
         if !complete.isEmpty {
-            kind = .commit
-            chunk = complete.removeFirst()
+            (kind, chunk) = complete.removeFirst()
         } else if stopping {
             kind = .final
             chunk = audio

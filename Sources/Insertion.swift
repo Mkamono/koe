@@ -26,7 +26,14 @@ final class Insertion {
     let pid: pid_t
     private var element: AXUIElement?
     var hasDestination: Bool { element != nil && !stopped }
-    var stillFocused: Bool { matches(anchor,initialLength,"") }
+    var stillFocused: Bool { !stopped && matches(anchor + written.utf16.count,initialLength,written) }
+    var hasSelection: Bool { initialLength > 0 }
+    var updating: Bool { busy }
+    private(set) var unverified = false
+    func cancel() {
+        stopped = true
+        pending = nil
+    }
     private var anchor = 0
     private var initialLength = 0
     private(set) var written = ""
@@ -57,7 +64,7 @@ final class Insertion {
         return AXValueGetValue(v as! AXValue,.cfRange,&range) ? range : nil
     }
     private func matches(_ location: Int,_ length: Int, _ text:String) -> Bool {
-        guard let node = element, let current = focused(pid), CFEqual(node,current), !secure(current),
+        guard !stopped, let node = element, let current = focused(pid), CFEqual(node,current), !secure(current),
               let range = selection(current), range.location == location, range.length == length else { return false }
         if text.isEmpty { return true }
         guard let value = attribute(current,"AXValue") as? String else { return false }
@@ -94,7 +101,7 @@ final class Insertion {
         let count = written.utf16.count - prefix.utf16.count
         let suffix = String(text.dropFirst(prefix.count))
         func finish(_ success:Bool) {
-            if success { self.written = text; self.initialLength = 0 }
+            if success { self.unverified = false; self.written = text; self.initialLength = 0 }
             else { self.stopped = true }
             self.busy = false
             if let next = self.pending {
@@ -108,12 +115,14 @@ final class Insertion {
         }
         func verify(_ tries:Int) {
             DispatchQueue.main.asyncAfter(deadline:.now() + (final ? 0.016 : 0.021)) {
+                guard !self.stopped else { finish(false); return }
                 if self.matches(self.anchor + text.utf16.count,0,text) { finish(true) }
                 else if tries > 0 { verify(tries-1) }
                 else { finish(false) }
             }
         }
         func send(_ tries:Int) {
+            guard !self.stopped else { finish(false); return }
             guard self.matches(offset,max(count,self.initialLength),self.written) else {
                 if tries > 0 {
                     DispatchQueue.main.asyncAfter(deadline:.now()+0.025) { send(tries-1) }
@@ -141,6 +150,7 @@ final class Insertion {
                         let u = Array(part.utf16)
                         event.keyboardSetUnicodeString(stringLength:u.count,unicodeString:u)
                     }
+                    self.unverified = true
                     event.postToPid(self.pid)
                 }
             }

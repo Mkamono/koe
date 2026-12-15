@@ -14,6 +14,7 @@ final class Draft: NSObject {
     private var timer: Timer?
     private var candidate: Insertion?
     private var completed = false
+    var allowSelection = true
     var onDestination: ((Insertion,String,Bool)->Void)?
     var onStop: (()->Void)?
     var onDiscard: (()->Void)?
@@ -119,7 +120,7 @@ final class Draft: NSObject {
             onDestination?(target,text,completed)
         } else {
             let target = Insertion(pid)
-            candidate = target.hasDestination ? target : nil
+            candidate = target.hasDestination && (allowSelection || !target.hasSelection) ? target : nil
         }
     }
 
