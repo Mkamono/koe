@@ -69,20 +69,17 @@ def correct(text, pairs, apps=()):
     short = [(sound, name) for sound, name in pairs if len(name) == 3]
     regular = [(sound, name) for sound, name in pairs if len(name) >= 4]
 
-    def replace(match):
-        word = match.group()
-        if short and 2 <= len(word) <= 3 and not word.endswith("ー"):
-            # Avoid compounds such as ドット絵. Never use fuzzy or app matches here.
-            if re.match(r"[一-鿿々A-Za-z0-9_]", text[match.end():match.end()+1]):
-                return word
-            sound = key(word, b"ja", short=True)
-            matches = [name for other, name in short if sound == other]
-            return matches[0] if len(matches) == 1 else word
-        if not 4 <= len(word) <= 32:
-            return word
+    def exact_short(word):
+        if not short or word.endswith("ー"):
+            return None
+        sound = key(word, b"ja", short=True)
+        matches = [name for other, name in short if sound == other]
+        return matches[0] if len(matches) == 1 else None
+
+    def ranked_match(word, prefix=False):
         sound = key(word, b"ja")
         if len(sound) < 5:
-            return word
+            return None
         # App names lack screen context. Require the same consonants and
         # allow one extra vowel for longer Japanese transliterations.
         skeleton = consonants(sound)
@@ -94,11 +91,60 @@ def correct(text, pairs, apps=()):
             scores = [(cost, word) for cost, word in scores if word.lower() != name.lower()]
             scores.append((max(0, distance - int(len(skeleton) >= 4)), name))
         if not scores:
-            return word
+            return None
         ranked = sorted(scores)
         cost, best = ranked[0]
         if cost > min(3, len(sound) // 4) or (len(ranked) > 1 and ranked[1][0] - cost < 2):
+            return None
+        if prefix:
+            # A partial match needs stronger evidence than a standalone word.
+            if not any(name == best and consonants(other) == skeleton
+                       for other, name in regular + list(apps)):
+                return None
+        return cost, best
+
+    def boundary(word, i):
+        return word[i] not in "ァィゥェォッャュョヮー" and word[i-1] != "ッ"
+
+    def replace(match):
+        word = match.group()
+        if not 2 <= len(word) <= 32:
             return word
-        return best
+        if len(word) <= 3:
+            if re.match(r"[一-鿿々A-Za-z0-9_]", text[match.end():match.end()+1]):
+                return word
+            return exact_short(word) or word
+
+        whole = ranked_match(word)
+        if whole:
+            # A weak match must not swallow a short ending after an exact name.
+            if whole[0]:
+                for i in range(max(4, len(word) - 2), len(word)):
+                    if boundary(word, i) and ranked_match(word[:i], prefix=True) == (0, whole[1]):
+                        return word
+            return whole[1]
+
+        # Only split once. Keep at least three kana intact after the name.
+        # Prefer a complete name (GitHub) to a short prefix (Git).
+        prefixes = {}
+        for i in range(4, len(word) - 2):
+            if not boundary(word, i):
+                continue
+            result = ranked_match(word[:i], prefix=True)
+            if result:
+                cost, name = result
+                prefixes[name] = min(prefixes.get(name, (cost, i)), (cost, i))
+        if len(prefixes) > 1:
+            return word
+        if prefixes:
+            name, (_, end) = next(iter(prefixes.items()))
+            return name + word[end:]
+        for i in (3, 2):
+            if len(word) - i < 3 or not boundary(word, i):
+                continue
+            name = exact_short(word[:i])
+            if name:
+                return name + word[i:]
+        return word
 
     return katakana.sub(replace, text)

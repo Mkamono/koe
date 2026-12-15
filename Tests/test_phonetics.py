@@ -35,6 +35,24 @@ class Matching(unittest.TestCase):
         self.assertEqual(correct("ゲット", candidates(["Git"])), "ゲット")
         self.assertEqual(correct("レイビー", self.pairs + pairs), "Rayvy")
 
+    def test_compounds(self):
+        pairs = candidates("Git Hub GitHub dot Rayvy Vivaldi".split())
+        for source, expected in [
+            ("ドットリポジトリ", "dotリポジトリ"),
+            ("ギットコマンド", "Gitコマンド"),
+            ("ギットハブ", "GitHub"),
+            ("ギットハブコマンド", "GitHubコマンド"),
+            ("ビバルディブラウザ", "Vivaldiブラウザ"),
+            ("レイビーショートカット", "Rayvyショートカット"),
+            ("レイビーショップ", "Rayvyショップ"),
+            ("ドットコム", "ドットコム"),
+            ("ドットーコマンド", "ドットーコマンド"),
+        ]:
+            self.assertEqual(correct(source, pairs), expected, source)
+        self.assertEqual(correct("ドットリポジトリ", self.pairs), "ドットリポジトリ")
+        self.assertEqual(correct("ハットリポジトリ", candidates(["hat", "hut"])), "ハットリポジトリ")
+        self.assertEqual(correct("ギットハブ", candidates(["Git"])), "ギットハブ")
+
     def test_apps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -51,10 +69,10 @@ class Matching(unittest.TestCase):
         self.assertEqual(correct("コーデックス", [], apps), "Codex")
         self.assertEqual(correct("ビバルディ", candidates(["Vivaldi"])), "Vivaldi")
         self.assertEqual(correct("ビバルディ", [], apps + [("bibrdi", "Other")]), "ビバルディ")
-        self.assertEqual(correct("ビバルディブラウザ", [], apps), "ビバルディブラウザ")
+        self.assertEqual(correct("ビバルディブラウザ", [], apps), "Vivaldiブラウザ")
 
     def test_reject(self):
-        for term in ("レベル", "ルビー", "英語", "GitHub", "カメラ", "レイビーショップ"):
+        for term in ("レベル", "ルビー", "英語", "GitHub", "カメラ", "レイビーショ"):
             self.assertEqual(correct(term, self.pairs), term)
         self.assertEqual(correct("レイビー", []), "レイビー")
         self.assertEqual(correct("レイビー", self.pairs * 2), "レイビー")
