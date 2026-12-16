@@ -43,17 +43,32 @@ enum InputMode {
 // Chromium debounces enhanced UI requests for two seconds. Repeating the
 // request on every draft focus poll would keep postponing activation.
 struct AccessibilityRequests {
-    private var last: [String: (pid: pid_t, time: TimeInterval)] = [:]
+    private var last: [pid_t: TimeInterval] = [:]
+    private var cached: (pid: pid_t, url: URL?, key: String?)?
 
-    mutating func request(bundle: String?, pid: pid_t, now: TimeInterval) -> String? {
-        let key: String
+    static func attribute(bundle: String?, url: URL?) -> String? {
         switch bundle {
-        case "com.vivaldi.Vivaldi": key = "AXEnhancedUserInterface"
-        case "com.tinyspeck.slackmacgap": key = "AXManualAccessibility"
-        default: return nil
+        case "com.vivaldi.Vivaldi", "com.google.Chrome", "org.chromium.Chromium",
+             "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser":
+            return "AXEnhancedUserInterface"
+        case "com.tinyspeck.slackmacgap", "com.anthropic.claudefordesktop":
+            return "AXManualAccessibility"
+        default:
+            guard let framework = url?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
+                  FileManager.default.fileExists(atPath: framework.path) else { return nil }
+            return "AXManualAccessibility"
         }
-        if let previous = last[key], previous.pid == pid, now - previous.time < 10 { return nil }
-        last[key] = (pid, now)
+    }
+
+    mutating func request(bundle: String?, url: URL? = nil, pid: pid_t, now: TimeInterval) -> String? {
+        // Draft polling should not probe the filesystem every 150 ms.
+        if cached?.pid != pid || cached?.url != url {
+            cached = (pid, url, Self.attribute(bundle: bundle, url: url))
+        }
+        guard let key = cached?.key else { return nil }
+        if let previous = last[pid], now - previous < 10 { return nil }
+        last = last.filter { now - $0.value < 10 }
+        last[pid] = now
         return key
     }
 }
@@ -65,7 +80,7 @@ final class Insertion {
         let pid = app.processIdentifier
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
-              let key = requests.request(bundle: app.bundleIdentifier, pid: pid,
+              let key = requests.request(bundle: app.bundleIdentifier, url: app.bundleURL, pid: pid,
                                          now: ProcessInfo.processInfo.systemUptime) else { return }
         // Vivaldi can return attributeUnsupported even when activation started.
         // Only bind after the usual focus, role and selection checks succeed.
@@ -95,8 +110,7 @@ final class Insertion {
         mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
         if let node = focused(pid), secure(node) { stopped = true }
         bind()
-        if !stopped, element == nil, let app = NSRunningApplication(processIdentifier: pid),
-           app.bundleIdentifier == "com.vivaldi.Vivaldi" || app.bundleIdentifier == "com.tinyspeck.slackmacgap" {
+        if !stopped, element == nil, let app = NSRunningApplication(processIdentifier: pid) {
             Self.prepare(app)
         }
     }

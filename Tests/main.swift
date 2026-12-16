@@ -217,6 +217,20 @@ check(requests.request(bundle:nil,pid:1,now:0) == nil)
 check(requests.request(bundle:"com.apple.Terminal",pid:1,now:0) == nil)
 check(requests.request(bundle:browser,pid:2,now:0) == "AXEnhancedUserInterface")
 check(requests.request(bundle:"com.tinyspeck.slackmacgap",pid:3,now:1) == "AXManualAccessibility")
+check(requests.request(bundle:"com.anthropic.claudefordesktop",pid:5,now:1) == "AXManualAccessibility")
+check(requests.request(bundle:"com.google.Chrome",pid:6,now:1) == "AXEnhancedUserInterface")
+check(requests.request(bundle:"com.tinyspeck.slackmacgap",pid:3,now:2) == nil)
+do {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let app = root.appendingPathComponent("Another.app")
+    try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
+                                            withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at:root) }
+    check(requests.request(bundle:"example.native",url:root,pid:7,now:2) == nil)
+    check(requests.request(bundle:"example.desktop",url:app,pid:8,now:2) == "AXManualAccessibility")
+    check(requests.request(bundle:"example.desktop",url:app,pid:8,now:3) == nil)
+    check(requests.request(bundle:"example.desktop",url:app,pid:9,now:3) == "AXManualAccessibility")
+}
 for tick in 1...65 {
     check(requests.request(bundle:browser,pid:2,now:Double(tick)*0.15) == nil)
 }
