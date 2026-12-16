@@ -21,6 +21,10 @@ def key(text, language, *, short=False):
     if not value:
         return ""
     ipa = value.decode()
+    # Match palatalized consonants and a long final "ar" across word
+    # boundaries in Japanese readings of English phrases.
+    if language == b"en-us" and " " in text:
+        ipa = re.sub(r"ɑːɹ(?= |$)", "a", ipa).replace("nj", "n").replace("oʊ", "o")
     if short:
         # Keep vowel distinctions and doubled stops for short Japanese readings.
         ipa = ipa.translate(str.maketrans("ɑæ", "oa"))
@@ -29,12 +33,16 @@ def key(text, language, *, short=False):
     return re.sub(r"(.)\1+", r"\1", latin.replace("l", "r"))
 
 
+def english_name(text):
+    return 4 <= len(text) <= 32 and re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+)*", text)
+
+
 def app_names(folders):
     names = {}
     for folder in folders:
         try:
             for path in sorted(folder.glob("*.app")):
-                if re.fullmatch("[A-Za-z]{4,32}", path.stem) and path.is_dir():
+                if english_name(path.stem) and path.is_dir():
                     names.setdefault(path.stem.lower(), path.stem)
         except OSError:
             continue
@@ -51,7 +59,7 @@ def candidates(words, limit=80):
                 end = sound[-1]
                 ending = {"t": "to", "d": "o", "n": ""}.get(end, "u")
                 pairs.append((sound + ending, word))
-        elif re.fullmatch("[A-Za-z]{4,32}", word):
+        elif english_name(word):
             sound = key(word, b"en-us")
             if len(sound) >= 4:
                 pairs.append((sound, word))

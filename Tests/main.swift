@@ -255,3 +255,6 @@ check(cancelled.terminalResult?.text == "新しいコマンド")
 cancelled.restart()
 check(cancelled.terminalResult == nil && !cancelled.awaitingBoundary && cancelled.visible.isEmpty)
 check(cancelled.accept(.final, "停止時の転記") == "停止時の転記")
+
+check(Context.screenTerms("これは Menu Bar Shelf です") == ["Menu Bar Shelf","Menu","Bar","Shelf"])
+check(!Context.screenTerms("Menu Bar\nShelf").contains("Menu Bar Shelf"))

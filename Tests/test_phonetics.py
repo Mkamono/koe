@@ -53,6 +53,19 @@ class Matching(unittest.TestCase):
         self.assertEqual(correct("ハットリポジトリ", candidates(["hat", "hut"])), "ハットリポジトリ")
         self.assertEqual(correct("ギットハブ", candidates(["Git"])), "ギットハブ")
 
+    def test_multiword_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Menu Bar Shelf.app").mkdir()
+            apps = candidates(app_names([root]))
+        self.assertTrue(apps)
+        screen = candidates(["Menu Bar Shelf", "Menu", "Bar", "Shelf"])
+        for pairs, installed in [(screen, []), ([], apps), (screen, apps)]:
+            self.assertEqual(correct("メニューバーシェルフを開く", pairs, installed), "Menu Bar Shelfを開く")
+        self.assertEqual(correct("メニューバーシェルフ", []), "メニューバーシェルフ")
+        self.assertEqual(correct("メニューバー", [], apps), "メニューバー")
+        self.assertEqual(correct("グーグルクローム", [], candidates(["Google Chrome"])), "Google Chrome")
+
     def test_apps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

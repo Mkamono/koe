@@ -7,6 +7,15 @@ enum Context {
         return pattern.matches(in:input as String,range:NSRange(location:0,length:input.length)).map { input.substring(with:$0.range) }
     }
 
+    // Keep title-cased phrases from a single static label alongside individual words.
+    private static let phrase = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_@])[A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)+(?![A-Za-z0-9_@])"#)
+    static func screenTerms(_ text: String) -> [String] {
+        let input = String(text.prefix(4096)) as NSString
+        let names = phrase.matches(in:input as String, range:NSRange(location:0,length:input.length))
+            .filter { $0.range.length <= 32 }.map { input.substring(with:$0.range) }
+        return names + words(text)
+    }
+
     static func terminalRange(_ visible: CFRange) -> CFRange? {
         guard visible.location >= 0, visible.length > 0,
               visible.location <= Int.max - visible.length else { return nil }
@@ -69,7 +78,7 @@ enum Context {
             if role == "AXStaticText" || role == "AXLink" {
                 for attribute in ["AXValue","AXTitle"] {
                     guard let text = attr(node,attribute) as? String else {continue}
-                    for word in words(text) where seen.insert(word.lowercased()).inserted {
+                    for word in screenTerms(text) where seen.insert(word.lowercased()).inserted {
                         hits.append(word)
                         if hits.count >= 80 {return}
                     }
