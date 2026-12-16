@@ -51,11 +51,28 @@ final class Capture {
     }
 }
 
-final class Koe: NSObject, NSApplicationDelegate {
+final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
     let indicator = Indicator()
     let info = NSMenuItem()
-    let worker = Process(), input = Pipe(), output = Pipe()
+    private var worker = Process()
+    private var input = Pipe()
+    private let recordItem = NSMenuItem()
+    private let copyItem = NSMenuItem()
+    private let restartItem = NSMenuItem()
+    private var stopped = false
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let recording = capture != nil
+        let keys = hotkey == nil ? "" : " ／ ⌃⌥V"
+        recordItem.title = ready ? (recording ? "録音停止　⌃×1" : "録音開始　⌃×2") + keys
+            : stopped ? "認識エンジン停止中" : recording ? "確定中…" : info.title
+        info.isHidden = recordItem.title == info.title
+        recordItem.isEnabled = ready && (recording || draft == nil)
+        copyItem.title = draft == nil ? "直前の結果をコピー" : "下書きをコピー"
+        copyItem.isEnabled = !(draft?.value ?? last).isEmpty
+        restartItem.isHidden = !stopped
+    }
     let controlShortcut = ControlShortcut()
     var hotkey: EventHotKeyRef?
     var capture: Capture?
@@ -195,13 +212,21 @@ final class Koe: NSObject, NSApplicationDelegate {
             name:NSWorkspace.didActivateApplicationNotification, object:nil)
         prepareInputAccessibility(nil)
         let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        info.isEnabled = false
         menu.addItem(info)
-        for (name,action) in [("開始 ⌃×2・停止 ⌃×1 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
-            menu.addItem(withTitle:name, action:action, keyEquivalent:"").target = self
+        for (item,name,action) in [(recordItem,"録音開始",#selector(toggle)),(copyItem,"直前の結果をコピー",#selector(copyLast)),(restartItem,"認識エンジンを再起動",#selector(startWorker))] {
+            item.title = name
+            item.target = self
+            item.action = action
+            menu.addItem(item)
         }
         contextMenu.target = self
         contextMenu.state = UserDefaults.standard.bool(forKey:"disableContext") ? .off : .on
-        menu.insertItem(contextMenu,at:3)
+        menu.addItem(contextMenu)
+        menu.addItem(withTitle:"入力権限を確認",action:#selector(access),keyEquivalent:"").target = self
+        menu.addItem(withTitle:"終了",action:#selector(quit),keyEquivalent:"").target = self
         status.menu = menu
         show("モデルを読み込み中")
         var spec = EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
@@ -209,37 +234,50 @@ final class Koe: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { koe.toggle() }
             return noErr
         },1,&spec,nil,nil)
-        let result = RegisterEventHotKey(UInt32(kVK_ANSI_V),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x4b6f6521,id:1),GetApplicationEventTarget(),0,&hotkey)
-        if result != noErr { menu.item(at:1)?.title = "開始 ⌃×2・停止 ⌃×1" }
+        _ = RegisterEventHotKey(UInt32(kVK_ANSI_V),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x4b6f6521,id:1),GetApplicationEventTarget(),0,&hotkey)
         controlShortcut.install(for: self)
+        startWorker()
+    }
+
+    @objc private func startWorker() {
+        guard !worker.isRunning else { return }
+        stopped = false
+        ready = false
+        show("認識エンジンを起動中…")
+        let worker = Process(), output = Pipe()
+        self.worker = worker
+        input = Pipe()
         worker.executableURL = URL(fileURLWithPath:"/bin/bash")
         worker.arguments = [Bundle.main.path(forResource:"run",ofType:"sh")!]
         worker.standardInput = input
         worker.standardOutput = output
-        worker.terminationHandler = { _ in DispatchQueue.main.async {
+        worker.terminationHandler = { finished in DispatchQueue.main.async {
+            guard self.worker === finished else { return }
+            self.stopped = true
+            self.inFlight = nil
             self.indicator.hide()
             self.preview?.invalidate()
             self.watch?.invalidate()
             self.insertion?.cancel()
-            self.draft?.dismiss()
-            self.draft = nil
+            self.insertion = nil
+            self.draft?.recover()
             self.inputSource.finish()
             self.capture?.engine.stop()
             self.capture = nil
             self.ready = false
-            self.show("認識エンジン停止。再起動してください", .error)
+            self.show("認識エンジン停止。メニューから再起動できます", .error)
         }}
-        do { try worker.run() } catch { show("起動できません", .error); return }
+        do { try worker.run() } catch { stopped = true; show("起動できません", .error); return }
         DispatchQueue.global().async {
             var pending = Data()
             while true {
-                let chunk = self.output.fileHandleForReading.availableData
+                let chunk = output.fileHandleForReading.availableData
                 if chunk.isEmpty { break }
                 pending.append(chunk)
                 while let end = pending.firstIndex(of:10) {
                     let line = pending.prefix(upTo:end)
                     if let obj = try? JSONSerialization.jsonObject(with:line) as? [String:Any] {
-                        DispatchQueue.main.async { self.receive(obj) }
+                        DispatchQueue.main.async { if self.worker === worker && !self.stopped { self.receive(obj) } }
                     }
                     pending.removeSubrange(...end)
                 }
@@ -332,9 +370,13 @@ final class Koe: NSObject, NSApplicationDelegate {
         send(packet)
     }
     func send(_ packet:Data) {
-        writer.async {
-            do { try self.input.fileHandleForWriting.write(contentsOf:packet) }
-            catch { DispatchQueue.main.async { self.indicator.hide(); self.show("認識エンジンとの通信失敗", .error) } }
+        writer.async { [input] in
+            do { try input.fileHandleForWriting.write(contentsOf:packet) }
+            catch { DispatchQueue.main.async {
+                guard self.input === input, !self.stopped else { return }
+                self.indicator.hide()
+                self.show("認識エンジンとの通信失敗", .error)
+            } }
         }
     }
     func receive(_ obj:[String:Any]) {

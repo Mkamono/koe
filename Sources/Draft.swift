@@ -173,6 +173,14 @@ final class Draft: NSObject {
         button.title = "破棄"
     }
 
+    // Recovery must not send text to whichever app happens to gain focus.
+    func recover() {
+        timer?.invalidate()
+        timer = nil
+        finish(value)
+        title.stringValue = "認識停止　編集・コピーできます"
+    }
+
     @objc private func action() {
         if completed { dismiss(); onDiscard?() }
         else { onStop?() }

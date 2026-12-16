@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // Optimized Swift preconditions trap without a source location on hosted runners.
@@ -258,3 +259,12 @@ check(cancelled.accept(.final, "停止時の転記") == "停止時の転記")
 
 check(Context.screenTerms("これは Menu Bar Shelf です") == ["Menu Bar Shelf","Menu","Bar","Shelf"])
 check(!Context.screenTerms("Menu Bar\nShelf").contains("Menu Bar Shelf"))
+
+_ = NSApplication.shared
+let rescuedDraft = Draft()
+rescuedDraft.update("編集中の下書き")
+rescuedDraft.finishing()
+rescuedDraft.recover()
+precondition(rescuedDraft.value == "編集中の下書き")
+rescuedDraft.dismiss()
+print("Draft survives recognition failure")
