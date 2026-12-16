@@ -46,44 +46,29 @@ enum DictationKey {
 // Each cut has a matching FIFO audio boundary. Responses from before a cut
 // may finish later, but must never be rendered in a new input field.
 struct DictationFlow {
-    struct Cut {
-        let written: String
-        let uncertain: Bool
-        let transfer: Bool
-        let preview: String
-        let terminal: SubmissionToken?
+    private enum Cut {
+        case end
+        case transfer(written: String, preview: String)
+        case terminal(SubmissionToken, preview: String)
     }
     private var cuts: [Cut] = []
     private(set) var terminalResult: (id: SubmissionToken, text: String?)?
     var awaitingBoundary: Bool { !cuts.isEmpty }
 
     mutating func submitTerminal(_ id: SubmissionToken) {
-        cuts.append(Cut(written: "", uncertain: false, transfer: false, preview: visible, terminal: id))
+        cuts.append(.terminal(id, preview: visible))
         visible = ""
     }
     private var committed = ""
     private(set) var visible = ""
-    private(set) var recovery = ""
     private(set) var failed = false
 
     mutating func cut(written: String, uncertain: Bool, transfer: Bool) {
-        cuts.append(Cut(written: written, uncertain: uncertain, transfer: transfer, preview: visible, terminal: nil))
+        cuts.append(transfer && !uncertain ? .transfer(written: written, preview: visible) : .end)
         visible = ""
     }
 
-    mutating func preserve(_ text: String) {
-        guard !text.isEmpty else { return }
-        if !recovery.isEmpty { recovery += "\n" }
-        recovery += text
-    }
-
-    mutating func clearRecovery() { recovery = "" }
-
-    mutating func restart() {
-        let saved = recovery
-        self = DictationFlow()
-        recovery = saved
-    }
+    mutating func restart() { self = DictationFlow() }
 
     @discardableResult
     mutating func accept(_ kind: Segments.Kind, _ fragment: String?) -> String? {
@@ -95,25 +80,20 @@ struct DictationFlow {
         }
         if let fragment { committed += fragment } else { failed = true }
         if kind == .boundary {
-            let cut = cuts.removeFirst()
-            if let id = cut.terminal {
+            switch cuts.removeFirst() {
+            case .terminal(let id, let preview):
                 // Only the worker's corrected boundary result may execute. A missing
                 // tail must not submit an earlier, already committed command prefix.
-                let missingTail = fragment == "" && cut.preview != committed && cut.preview.hasPrefix(committed)
+                let missingTail = fragment == "" && preview != committed && preview.hasPrefix(committed)
                 let valid = !failed && !missingTail && !committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 terminalResult = (id, valid ? committed : nil)
-                if !valid { preserve(cut.preview.isEmpty ? committed : cut.preview) }
                 committed = ""
                 return nil
-            }
-            let text = committed.isEmpty ? cut.preview : committed
-            committed = ""
-            if cut.uncertain || !text.hasPrefix(cut.written) {
-                // Corrections to text the user may have edited require manual review.
-                preserve(text)
-            } else {
-                let tail = String(text.dropFirst(cut.written.count))
-                if cut.transfer { committed = tail } else { preserve(tail) }
+            case .end:
+                committed = ""
+            case .transfer(let written, let preview):
+                let text = committed.isEmpty ? preview : committed
+                committed = text.hasPrefix(written) ? String(text.dropFirst(written.count)) : ""
             }
         }
         guard cuts.isEmpty else { return nil }

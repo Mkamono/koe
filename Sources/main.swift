@@ -69,27 +69,6 @@ final class Koe: NSObject, NSApplicationDelegate {
     private var resumeAt: TimeInterval = 0
     private var escaped = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    private let recover = NSMenuItem(title:"保留した下書きをコピー",action:#selector(copyRecovery),keyEquivalent:"")
-    private let discard = NSMenuItem(title:"保留した下書きを破棄",action:#selector(discardRecovery),keyEquivalent:"")
-
-    private func refreshRecovery() {
-        recover.isHidden = flow.recovery.isEmpty
-        discard.isHidden = flow.recovery.isEmpty
-    }
-    @objc private func copyRecovery() {
-        guard !flow.recovery.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(flow.recovery,forType:.string)
-    }
-    @objc private func discardRecovery() {
-        flow.clearRecovery()
-        refreshRecovery()
-    }
-    private func preserved(_ text: String) {
-        flow.preserve(text)
-        refreshRecovery()
-    }
-
     private func startWatching() {
         watch?.invalidate()
         let timer = Timer(timeInterval:0.10,repeats:true) { [weak self] _ in self?.checkDestination() }
@@ -117,7 +96,8 @@ final class Koe: NSObject, NSApplicationDelegate {
             if !ready, let session = insertion {
                 session.cancel()
                 insertion = nil
-                preserveFinal(last, session)
+                ready = worker.isRunning
+                show("入力を中止しました")
             }
             return
         }
@@ -174,16 +154,6 @@ final class Koe: NSObject, NSApplicationDelegate {
         show("録音中・Control 1回で停止", .recording)
     }
 
-    private func preserveFinal(_ text: String, _ session: Insertion?) {
-        let written = session?.written ?? ""
-        let tail = session?.unverified == true || !text.hasPrefix(written)
-            ? text : String(text.dropFirst(written.count))
-        preserved(tail)
-        ready = worker.isRunning
-        show(flow.recovery.isEmpty ? "録音を終了しました" : "保留した下書きをコピーできます")
-    }
-
-
     let writer = DispatchQueue(label:"koe.audio")
     var permissions:String {
         let ax = AXIsProcessTrusted() ? "入力可" : "入力権限なし"
@@ -231,11 +201,6 @@ final class Koe: NSObject, NSApplicationDelegate {
         for (name,action) in [("開始 ⌃×2・停止 ⌃×1 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
             menu.addItem(withTitle:name, action:action, keyEquivalent:"").target = self
         }
-        for item in [recover,discard] {
-            item.target = self
-            menu.insertItem(item,at:menu.items.count-1)
-        }
-        refreshRecovery()
         contextMenu.target = self
         contextMenu.state = UserDefaults.standard.bool(forKey:"disableContext") ? .off : .on
         menu.insertItem(contextMenu,at:3)
@@ -385,14 +350,12 @@ final class Koe: NSObject, NSApplicationDelegate {
         inFlight = nil
         let fragment = obj["text"] as? String
         let result = flow.accept(kind,fragment)
-        refreshRecovery()
         if let result = flow.terminalResult {
             let text = ready && !escaped ? result.text : nil
             let finished: (Bool) -> Void = { [weak self] sent in
                 guard let self else { return }
                 if !sent {
-                    if let text = result.text { self.preserved(text) }
-                    self.show("未送信・保留した下書きを確認してください", .error)
+                    self.show("送信を中止しました", .error)
                 } else {
                     self.show("送信しました・録音中", .recording)
                 }
@@ -412,7 +375,8 @@ final class Koe: NSObject, NSApplicationDelegate {
         if escaped || flow.failed {
             draft?.dismiss()
             draft = nil
-            preserveFinal(text,insertion)
+            ready = worker.isRunning
+            show("録音を終了しました")
             insertion = nil
             if flow.failed { show("一部の認識に失敗・辞書を確認", .error) }
             return
@@ -423,14 +387,14 @@ final class Koe: NSObject, NSApplicationDelegate {
             if text.isEmpty {
                 draft.dismiss()
                 self.draft = nil
-                show(flow.recovery.isEmpty ? "録音を終了しました" : "保留した下書きをコピーできます")
+                show("録音を終了しました")
             } else {
                 draft.finish(text)
                 show("下書き・入力欄を選ぶと転記します")
             }
             return
         }
-        guard let session = insertion else { preserveFinal(text,nil); return }
+        guard let session = insertion else { ready = worker.isRunning; show("録音を終了しました"); return }
         if !session.updating, !session.stillFocused, !session.unverified, text.hasPrefix(session.written) {
             let tail = String(text.dropFirst(session.written.count))
             insertion = nil
@@ -502,9 +466,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             self.insertion = nil
             self.ready = self.worker.isRunning
             if session.stopped || session.written != text {
-                self.preserveFinal(text,session)
-            } else if !self.flow.recovery.isEmpty {
-                self.show("保留した下書きをコピーできます")
+                self.show("入力を中止しました", .error)
             } else if text.isEmpty {
                 self.show("録音を終了しました")
             } else { self.show("入力しました") }

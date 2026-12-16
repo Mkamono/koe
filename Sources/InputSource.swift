@@ -3,6 +3,7 @@ import Carbon
 
 // Keep the exact mode (including third-party IMEs), not just its language.
 final class DictationInputSource {
+    private var owner: NSRunningApplication?
     private var original: TISInputSource?
     private var temporaryID: String?
     private var observer: NSObjectProtocol?
@@ -18,13 +19,16 @@ final class DictationInputSource {
 
     func begin() {
         guard observer == nil, !IsSecureEventInputEnabled(),
+              let app = NSWorkspace.shared.frontmostApplication,
               let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let languages: [String] = property(source, kTISPropertyInputSourceLanguages),
               let ascii: Bool = property(source, kTISPropertyInputSourceIsASCIICapable),
               Self.needsSwitch(languages: languages, ascii: ascii),
               let target = TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue(),
               let id: String = property(target, kTISPropertyInputSourceID),
+              app == NSWorkspace.shared.frontmostApplication,
               TISSelectInputSource(target) == noErr else { return }
+        owner = app
         original = source
         temporaryID = id
         let name = Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)
@@ -49,8 +53,8 @@ final class DictationInputSource {
     func finish() {
         if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
         observer = nil
-        defer { original = nil; temporaryID = nil }
-        guard let original, stillTemporary else { return }
+        defer { owner = nil; original = nil; temporaryID = nil }
+        guard let original, let owner, !owner.isTerminated, owner == NSWorkspace.shared.frontmostApplication, stillTemporary else { return }
         TISSelectInputSource(original)
     }
 }
