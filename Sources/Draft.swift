@@ -174,10 +174,10 @@ final class Draft: NSObject {
     }
 
     // Recovery must not send text to whichever app happens to gain focus.
-    func recover() {
+    func recover(fallback: String = "") {
         timer?.invalidate()
         timer = nil
-        finish(value)
+        finish(value.isEmpty ? fallback : value)
         title.stringValue = "認識停止　編集・コピーできます"
     }
 

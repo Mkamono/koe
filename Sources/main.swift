@@ -260,7 +260,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.watch?.invalidate()
             self.insertion?.cancel()
             self.insertion = nil
-            self.draft?.recover()
+            self.draft?.recover(fallback: self.capture == nil ? "" : self.flow.recoveryPreview)
             self.inputSource.finish()
             self.capture?.engine.stop()
             self.capture = nil
@@ -305,7 +305,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if draft != nil {
-            show("下書きを転記するか破棄してください")
+            show("下書きを確認してください")
             return
         }
         guard AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else {
@@ -389,6 +389,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let kind = inFlight else {return}
         inFlight = nil
         let fragment = obj["text"] as? String
+        let preview = flow.recoveryPreview
         let result = flow.accept(kind,fragment)
         if let result = flow.terminalResult {
             let text = ready && !escaped ? result.text : nil
@@ -413,12 +414,20 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let text = result ?? ""
         if !text.isEmpty { last = text }
         if escaped || flow.failed {
-            draft?.dismiss()
-            draft = nil
-            ready = worker.isRunning
-            show("録音を終了しました")
+            insertion?.cancel()
             insertion = nil
-            if flow.failed { show("一部の認識に失敗・辞書を確認", .error) }
+            ready = worker.isRunning
+            if escaped {
+                draft?.dismiss()
+                draft = nil
+                show("録音を終了しました")
+            } else {
+                // The last displayed words may be newer than the committed prefix.
+                let fallback = preview.isEmpty ? text : preview
+                draft?.recover(fallback: fallback)
+                last = draft?.value ?? fallback
+                show("一部の認識に失敗しました", .error)
+            }
             return
         }
         if draft == nil && insertion == nil && !text.isEmpty { openDraft(continuing:true) }

@@ -53,6 +53,14 @@ struct DictationFlow {
     }
     private var cuts: [Cut] = []
     private(set) var terminalResult: (id: SubmissionToken, text: String?)?
+    // Enter clears the draft before the recognizer responds. Keep this preview
+    // available for manual recovery only, never for terminal submission.
+    private(set) var failedSubmission: String?
+    var recoveryPreview: String {
+        if let failedSubmission { return failedSubmission }
+        for case .terminal(_, let preview) in cuts { return preview }
+        return visible
+    }
     var awaitingBoundary: Bool { !cuts.isEmpty }
 
     mutating func submitTerminal(_ id: SubmissionToken) {
@@ -86,6 +94,7 @@ struct DictationFlow {
                 // tail must not submit an earlier, already committed command prefix.
                 let missingTail = fragment == "" && preview != committed && preview.hasPrefix(committed)
                 let valid = !failed && !missingTail && !committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if failed && failedSubmission == nil { failedSubmission = preview }
                 terminalResult = (id, valid ? committed : nil)
                 committed = ""
                 return nil
