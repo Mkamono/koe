@@ -108,6 +108,8 @@ final class Koe: NSObject, NSApplicationDelegate {
         pump()
     }
 
+    func manualSourceSelection() { inputSource.relinquish() }
+
     func manualInput(enter: Bool) {
         guard draft == nil, !escaped else { return }
         // Enter can arrive while the last correction is already being animated.
@@ -188,7 +190,13 @@ final class Koe: NSObject, NSApplicationDelegate {
         let mic = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized ? "マイク可" : "マイク未許可"
         return ax + "・" + mic
     }
-    var ready = false
+    private let inputSource = DictationInputSource()
+    // Recording stops before the recognizer and the final keystrokes finish.
+    var ready = false {
+        didSet {
+            if ready && capture == nil { inputSource.finish() }
+        }
+    }
     var last = ""
     var context = Data("[]".utf8)
     let scanner = DispatchQueue(label:"koe.context",qos:.userInitiated)
@@ -252,6 +260,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             self.insertion?.cancel()
             self.draft?.dismiss()
             self.draft = nil
+            self.inputSource.finish()
             self.capture?.engine.stop()
             self.capture = nil
             self.ready = false
@@ -310,6 +319,7 @@ final class Koe: NSObject, NSApplicationDelegate {
         let recording = Capture()
         do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
+        inputSource.begin()
         context = Data("[]".utf8)
         if contextMenu.state == .on, let pid, let insertion {
             let terminal = insertion.mode == .terminal
@@ -468,6 +478,7 @@ final class Koe: NSObject, NSApplicationDelegate {
             self.draft = nil
             self.insertion = target
             if completed {
+                self.inputSource.begin()
                 self.ready = false
                 self.last = text
                 self.finishInsertion(text)
@@ -507,6 +518,7 @@ final class Koe: NSObject, NSApplicationDelegate {
     }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ note:Notification) {
+        inputSource.finish()
         if worker.isRunning { worker.terminate() }
     }
 }

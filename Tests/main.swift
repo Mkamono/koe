@@ -227,3 +227,10 @@ for tick in 1...65 {
 }
 check(requests.request(bundle:browser,pid:2,now:10) != nil)
 check(requests.request(bundle:browser,pid:4,now:11) != nil)
+
+check(DictationInputSource.needsSwitch(languages:["ja"],ascii:false))
+check(!DictationInputSource.needsSwitch(languages:["ja","en"],ascii:true))
+check(!DictationInputSource.needsSwitch(languages:["en"],ascii:true))
+check(!DictationInputSource.needsSwitch(languages:["ko"],ascii:false))
+check(DictationKey(102, modifiers:[]) == .inputSource)
+check(DictationKey(104, modifiers:[]) == .inputSource)

@@ -29,6 +29,7 @@ final class ControlShortcut {
         if event.type == .keyDown, let owner, owner.capture != nil || !owner.ready {
             switch DictationKey(event.keyCode, modifiers:event.modifierFlags) {
             case .escape: owner.escape()
+            case .inputSource: owner.manualSourceSelection()
             case .enter: owner.manualInput(enter:true)
             case .edit: owner.manualInput(enter:false)
             case .ignore: break

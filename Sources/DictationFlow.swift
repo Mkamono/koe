@@ -25,11 +25,12 @@ struct TerminalReturn {
 }
 
 enum DictationKey {
-    case enter, edit, escape, ignore
+    case enter, edit, escape, inputSource, ignore
     init(_ code: UInt16, modifiers: NSEvent.ModifierFlags) {
         switch code {
         case 36, 76: self = .enter
         case 53: self = .escape
+        case 102, 104: self = .inputSource // JIS Eisu and Kana
         case 48: self = .ignore // Tab: follow the resulting focus change.
         case 51, 117, 123...126: self = .edit
         default:
