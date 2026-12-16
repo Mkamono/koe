@@ -215,3 +215,15 @@ terminalFlow.accept(.boundary, "")
 check(terminalFlow.terminalResult?.text == "確定済み")
 check(terminalFlow.accept(.final, "次の文") == "次の文")
 print("Terminal waits for corrected boundaries, isolates later speech and rejects failed or incomplete results")
+
+var requests = AccessibilityRequests()
+let browser = "com.vivaldi.Vivaldi"
+check(requests.request(bundle:nil,pid:1,now:0) == nil)
+check(requests.request(bundle:"com.apple.Terminal",pid:1,now:0) == nil)
+check(requests.request(bundle:browser,pid:2,now:0) == "AXEnhancedUserInterface")
+check(requests.request(bundle:"com.tinyspeck.slackmacgap",pid:3,now:1) == "AXManualAccessibility")
+for tick in 1...65 {
+    check(requests.request(bundle:browser,pid:2,now:Double(tick)*0.15) == nil)
+}
+check(requests.request(bundle:browser,pid:2,now:10) != nil)
+check(requests.request(bundle:browser,pid:4,now:11) != nil)

@@ -40,7 +40,38 @@ enum InputMode {
     }
 }
 
+// Chromium debounces enhanced UI requests for two seconds. Repeating the
+// request on every draft focus poll would keep postponing activation.
+struct AccessibilityRequests {
+    private var last: [String: (pid: pid_t, time: TimeInterval)] = [:]
+
+    mutating func request(bundle: String?, pid: pid_t, now: TimeInterval) -> String? {
+        let key: String
+        switch bundle {
+        case "com.vivaldi.Vivaldi": key = "AXEnhancedUserInterface"
+        case "com.tinyspeck.slackmacgap": key = "AXManualAccessibility"
+        default: return nil
+        }
+        if let previous = last[key], previous.pid == pid, now - previous.time < 10 { return nil }
+        last[key] = (pid, now)
+        return key
+    }
+}
+
 final class Insertion {
+    private static var requests = AccessibilityRequests()
+
+    static func prepare(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
+              let key = requests.request(bundle: app.bundleIdentifier, pid: pid,
+                                         now: ProcessInfo.processInfo.systemUptime) else { return }
+        // Vivaldi can return attributeUnsupported even when activation started.
+        // Only bind after the usual focus, role and selection checks succeed.
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), key as CFString, kCFBooleanTrue)
+    }
+
     let mode: InputMode
     let pid: pid_t
     private var element: AXUIElement?
@@ -64,6 +95,10 @@ final class Insertion {
         mode = InputMode(bundleID:NSRunningApplication(processIdentifier:pid)?.bundleIdentifier)
         if let node = focused(pid), secure(node) { stopped = true }
         bind()
+        if !stopped, element == nil, let app = NSRunningApplication(processIdentifier: pid),
+           app.bundleIdentifier == "com.vivaldi.Vivaldi" || app.bundleIdentifier == "com.tinyspeck.slackmacgap" {
+            Self.prepare(app)
+        }
     }
     private func bind() {
         guard element == nil, !stopped, let node = focused(pid),

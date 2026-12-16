@@ -206,7 +206,18 @@ final class Koe: NSObject, NSApplicationDelegate {
         status.button?.setAccessibilityValue(message)
         status.button?.toolTip = message
     }
+    @objc private func prepareBrowser(_ notification: Notification?) {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == "com.vivaldi.Vivaldi", AXIsProcessTrusted(),
+              focused(app.processIdentifier) == nil else { return }
+        Insertion.prepare(app)
+    }
     func applicationDidFinishLaunching(_ note:Notification) {
+        // Warm up Vivaldi before short dictations. Draft polling covers
+        // recording immediately after activation and late permission grants.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(prepareBrowser(_:)),
+            name:NSWorkspace.didActivateApplicationNotification, object:nil)
+        prepareBrowser(nil)
         let menu = NSMenu()
         menu.addItem(info)
         for (name,action) in [("開始 ⌃×2・停止 ⌃×1 ／ ⌃⌥V",#selector(toggle)),("直前の結果をコピー",#selector(copyLast)),("入力権限を確認",#selector(access)),("終了",#selector(quit))] {
