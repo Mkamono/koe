@@ -30,13 +30,7 @@ file="Koe-$version-arm64.zip"
   cd "$tmp"
   scripts/test.sh
   scripts/build-app.sh
-  ditto -c -k --keepParent dist/Koe.app "$file"
-  shasum -a 256 "$file" > "$file.sha256"
-  ditto -x -k "$file" unpacked
-  codesign --verify --strict unpacked/Koe.app
-  lipo unpacked/Koe.app/Contents/MacOS/Koe -verify_arch arm64
-  [[ $(plutil -extract CFBundleShortVersionString raw unpacked/Koe.app/Contents/Info.plist) == "$version" ]]
-  cat "$file.sha256"
+  scripts/package.sh "$tag"
 )
 if ! $publish; then echo "Dry run complete. Nothing published."; exit 0; fi
 remote="https://github.com/$repo.git"
