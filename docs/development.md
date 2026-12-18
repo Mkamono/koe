@@ -59,3 +59,7 @@ say -v Kyoko -o dist/hai.wav --data-format=LEI16@16000 'はい。'
 python="$HOME/Library/Application Support/Koe/env-$(shasum -a 256 Resources/requirements.txt | cut -c1-16)/bin/python"
 "$python" Tests/check_audio.py dist/Koe.app dist/hai.wav
 ```
+
+### 録音中の Enter の確認
+
+送信が外部に届かないローカルの複数行入力欄を使います。途中表示が出ている間に Enter を押し、確定した文章の後に改行が1回だけ入ること、次の発話がその下に入ることを確認します。変換が終わってからの Enter と、無音時の Enter も試します。Koe のメニュー表示に加えて、必ず入力先が実際に改行を受け取ったことを確認してください。

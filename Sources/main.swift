@@ -167,6 +167,9 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             target.update(text,final:true) { [weak self, weak target] in
                 guard let self, let target, self.insertion === target,
                       self.liveReturn.take(id) else { return }
+                // Detach the process tap BEFORE posting Return. Invalidating
+                // a tap while the event is in its queue can drop that event.
+                self.liveReturn.stop()
                 let sent = self.ready && !self.escaped && target.submitVerified(text)
                 self.endReturn(sent:sent)
             }
