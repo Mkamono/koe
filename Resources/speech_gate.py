@@ -38,3 +38,11 @@ class SpeechGate:
                 return True
             # Keep context across the first-second boundary for late speech.
             return samples.size > first.size and self._detect(samples * gain)
+
+
+def unstable_preview(text):
+    # Truncated audio can make the decoder loop on its last syllables.
+    # Skip just this preview. Never delete repetitions from the final text.
+    tail = text.rstrip("。、！？.,!?")
+    return any(len(tail) >= 4 * width and tail.endswith(tail[-width:] * 4)
+               for width in range(1, 9))

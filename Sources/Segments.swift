@@ -10,6 +10,7 @@ struct Segments {
     private var audio = Data()
     private var complete: [(Kind, Data)] = []
     private var quietFrames = 0
+    var hasSpeech: Bool { !complete.isEmpty || audio.count / 4 > quietFrames }
     private var quietest: Float = .infinity
     private var cut = 0
     private var sent = 0
@@ -23,7 +24,7 @@ struct Segments {
             cut = audio.count - 4 * (samples.count / 2)
         }
         // Prefer a pause. In uninterrupted speech use the quietest recent buffer.
-        let pause = frames >= 5 * rate && quietFrames >= rate / 3
+        let pause = frames >= 2 * rate && quietFrames >= rate * 2 / 5
         guard pause || frames >= 14 * rate else { return }
         let split = pause ? audio.count : (cut > 0 ? cut : audio.count)
         complete.append((.commit, audio.prefix(split)))

@@ -286,3 +286,73 @@ rescuedDraft.recover(fallback: previewBeforeFailure)
 check(rescuedDraft.value == "テスト用の下書き")
 rescuedDraft.dismiss()
 print("Draft survives recognition failure")
+
+// No keyboard events leave this test. The recognizer may still be returning
+// a preview when the user presses Enter.
+let enterTap = LiveReturn()
+var liveFlow = DictationFlow()
+var returnCount = 0
+var cancellations = 0
+enterTap.canBegin = { true }
+enterTap.onReturn = { id in
+    liveFlow.submitTerminal(id)
+    returnCount += 1
+}
+enterTap.onCancel = { cancellations += 1 }
+liveFlow.accept(.commit, "設定を")
+liveFlow.accept(.preview,"かえて")
+check(enterTap.receive(plain:true,repeating:false))
+check(enterTap.receive(plain:true,repeating:true))
+check(enterTap.receive(plain:true,repeating:false))
+check(returnCount == 1 && liveFlow.awaitingBoundary)
+check(liveFlow.accept(.preview,"変更して") == nil)
+liveFlow.accept(.boundary,"変更してください。")
+let submitted = liveFlow.terminalResult!
+check(submitted.text == "設定を変更してください。")
+check(enterTap.take(submitted.id) && !enterTap.take(submitted.id))
+check(liveFlow.accept(.preview,"次の発話") == "次の発話")
+check(enterTap.receive(plain:true,repeating:false))
+check(!enterTap.receive(plain:false,repeating:false))
+check(cancellations == 1)
+liveFlow.accept(.boundary,"次の発話です。")
+check(!enterTap.take(liveFlow.terminalResult!.id))
+check(enterTap.receive(plain:true,repeating:false))
+liveFlow.accept(.boundary,nil)
+check(liveFlow.terminalResult?.text == nil)
+enterTap.stop()
+check(!enterTap.pending)
+enterTap.canBegin = { false }
+check(!enterTap.receive(plain:true,repeating:false))
+print("Live Return boundary, duplicate suppression, cancellation and continued dictation OK")
+
+var screen = ScreenVocabulary()
+let label = "Koeの検証用アプリで自己署名と権限を確認。GitHub Actions"
+screen.add(label,english:Context.screenTerms(label))
+screen.add(label,english:Context.screenTerms(label))
+check(screen.hints.contains("自己署名") && screen.hints.contains("検証用"))
+check(screen.hints.contains("GitHub Actions") && screen.english.contains("Koe"))
+check(!screen.english.contains("自己署名"))
+check(Set(screen.hints).count == screen.hints.count)
+let earlier = screen.hints
+screen.add("https://example.com/秘密情報",english:["example"])
+screen.add("secret@example.com",english:["secret"])
+check(earlier == screen.hints)
+check(screen.hints.count <= 28 && !screen.hints.contains(label))
+print("Screen vocabulary extraction, limits and exclusions OK")
+
+var audioGate = Segments()
+var pauseFlow = DictationFlow()
+check(!audioGate.hasSpeech && !pauseFlow.hasPreview)
+let frame = [Float](repeating:0,count:1600)
+frame.withUnsafeBufferPointer { audioGate.append($0,rms:0,rate:16000) }
+check(!audioGate.hasSpeech)
+frame.withUnsafeBufferPointer { audioGate.append($0,rms:0.02,rate:16000) }
+check(audioGate.hasSpeech)
+pauseFlow.accept(.preview,"入力中")
+check(pauseFlow.hasPreview)
+pauseFlow.accept(.commit,"入力済み")
+check(!pauseFlow.hasPreview)
+audioGate.boundary()
+_ = audioGate.next(rate:16000,stopping:false,preview:false)
+check(!audioGate.hasSpeech)
+print("Idle and uncommitted Return paths OK")

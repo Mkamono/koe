@@ -57,7 +57,7 @@ enum Context {
     }
 
     // Read static labels in one window only. Never walk editable or secure controls.
-    static func scan(_ pid:pid_t) -> [String] {
+    static func scan(_ pid:pid_t) -> ScreenVocabulary {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app,0.08)
         let deadline = ProcessInfo.processInfo.systemUptime + 0.65
@@ -66,32 +66,54 @@ enum Context {
             AXUIElementCopyAttributeValue(node,name as CFString,&value)
             return value
         }
-        guard let window = attr(app,"AXFocusedWindow") else {return []}
-        var hits = [String]()
-        var seen = Set<String>()
+        var vocabulary = ScreenVocabulary()
+        func frame(_ node: AXUIElement) -> CGRect? {
+            var rect = CGRect.zero
+            if let value = attr(node,"AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+               AXValueGetValue(value as! AXValue,.cgRect,&rect) { return rect }
+            var origin = CGPoint.zero
+            var size = CGSize.zero
+            guard let pos = attr(node,"AXPosition"), let dim = attr(node,"AXSize"),
+                  CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(dim) == AXValueGetTypeID(),
+                  AXValueGetValue(pos as! AXValue,.cgPoint,&origin),
+                  AXValueGetValue(dim as! AXValue,.cgSize,&size) else { return nil }
+            return CGRect(origin:origin,size:size)
+        }
+        guard let window = attr(app,"AXFocusedWindow"),
+              let bounds = frame(window as! AXUIElement) else { return vocabulary }
         var remaining = 900
-        func visit(_ node:AXUIElement,_ depth:Int) {
-            if depth > 48 || remaining <= 0 || hits.count >= 80 || ProcessInfo.processInfo.systemUptime > deadline { return }
+        func visit(_ node:AXUIElement,_ depth:Int,_ viewport:CGRect) {
+            if depth > 48 || remaining <= 0 || ProcessInfo.processInfo.systemUptime > deadline { return }
             remaining -= 1
             guard let role = attr(node,"AXRole") as? String,
                   !["AXTextArea","AXTextField","AXComboBox","AXSearchField"].contains(role) else {return}
+            if role == "AXGroup", let sub = attr(node,"AXSubrole") as? String,
+               ["AXLandmarkNavigation","AXLandmarkComplementary","AXLandmarkBanner"].contains(sub) { return }
+            var clip = viewport
+            if role == "AXScrollArea" || role == "AXWebArea" {
+                if let region = frame(node) { clip = viewport.intersection(region) }
+                if clip.isEmpty { return }
+            }
             if role == "AXStaticText" || role == "AXLink" {
+                // Chromium clips offscreen labels into one-pixel strips at the edge.
+                guard let rect = frame(node), clip.intersection(rect).height >= 6,
+                      clip.intersection(rect).width >= 6,
+                      attr(node,"AXHidden") as? Bool != true else { return }
                 for attribute in ["AXValue","AXTitle"] {
                     guard let text = attr(node,attribute) as? String else {continue}
-                    for word in screenTerms(text) where seen.insert(word.lowercased()).inserted {
-                        hits.append(word)
-                        if hits.count >= 80 {return}
-                    }
+                    vocabulary.add(text,english:screenTerms(text))
+                    if !text.isEmpty { break }
                 }
                 return
             }
             let children = attr(node,"AXChildren") as? [AXUIElement] ?? []
             for child in children.reversed() {
-                if hits.count >= 80 || remaining <= 0 || ProcessInfo.processInfo.systemUptime > deadline {break}
-                visit(child,depth+1)
+                if remaining <= 0 || ProcessInfo.processInfo.systemUptime > deadline {break}
+                visit(child,depth+1,clip)
             }
         }
-        visit(window as! AXUIElement,0)
-        return hits
+        visit(window as! AXUIElement,0,bounds)
+        guard let current = attr(app,"AXFocusedWindow"), CFEqual(current,window) else { return ScreenVocabulary() }
+        return vocabulary
     }
 }

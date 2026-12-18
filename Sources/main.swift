@@ -39,6 +39,11 @@ final class Capture {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
     }
+    var hasSpeech: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return segments.hasSpeech
+    }
     func boundary() {
         lock.lock()
         segments.boundary()
@@ -80,6 +85,112 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var insertion: Insertion?
     var draft: Draft?
     var inFlight: Segments.Kind?
+    private var polish: Polish?
+    private var rendered: (raw: String, shown: String)?
+    private func beginPolish() {
+        rendered = nil
+        let queue = Polish()
+        queue.hints = screenHints
+        polish = queue
+        queue.onChange = { [weak self, weak queue] in
+            guard let self, let queue, self.polish === queue, self.ready,
+                  self.capture != nil, !self.escaped, !self.flow.failed,
+                  !self.flow.awaitingBoundary, self.draft == nil,
+                  !self.flow.visible.isEmpty else { return }
+            self.previewText(self.flow.visible)
+        }
+    }
+
+    private func rawWritten(_ written: String) -> String {
+        guard let rendered, rendered.shown == written else { return written }
+        return rendered.raw
+    }
+    private let liveReturn = LiveReturn()
+    private var finishingReturn = false
+
+    private func listenForReturn(_ target: Insertion) {
+        guard target.mode == .live else { return }
+        liveReturn.canBegin = { [weak self, weak target] in
+            guard let self, let target else { return false }
+            // Leave the physical Return alone when the app already has all
+            // confirmed text, or the user typed without dictating anything.
+            let waiting = self.flow.hasPreview || self.inFlight == .commit ||
+                self.capture?.hasSpeech == true || self.polish?.pending == true || target.updating
+            return waiting && self.ready && self.capture != nil && self.insertion === target &&
+                self.draft == nil && !self.escaped && !self.flow.awaitingBoundary &&
+                !target.hasSelection && !target.stopped && self.lostAt == nil &&
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        }
+        liveReturn.onReturn = { [weak self] id in
+            guard let self, let capture = self.capture else { return }
+            self.flow.submitTerminal(id)
+            capture.boundary()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.liveReturn.token === id else { return }
+                self.show("確定して送信中…", .recording)
+                self.pump()
+            }
+        }
+        liveReturn.onCancel = { [weak self, weak target] in
+            guard let self else { return }
+            target?.cancel()
+            DispatchQueue.main.async { [weak self, weak target] in
+                guard let self, let target, self.insertion === target else { return }
+                self.endReturn(sent:false)
+            }
+        }
+        if !liveReturn.listen(target.pid) { show("Enter待機なし・入力権限を確認してください", .error) }
+    }
+
+    private func sendAfterPolish(_ id: SubmissionToken, raw: String?, tail: String) {
+        guard let raw, let target = insertion, ready, !escaped, !target.stopped else {
+            endReturn(sent:false)
+            return
+        }
+        finishingReturn = true
+        let queue: Polish
+        if let polish {
+            queue = polish
+            queue.append(tail)
+        } else {
+            queue = Polish()
+            queue.hints = screenHints
+            polish = queue
+            queue.append(raw)
+        }
+        queue.finish(raw,timeout:4) { [weak self, weak target, weak queue] text in
+            guard let self, let target, self.insertion === target,
+                  self.liveReturn.token === id else { return }
+            guard queue?.timedOut == false, self.ready, !self.escaped, !target.stopped,
+                  target.updating || target.stillFocused else { self.endReturn(sent:false); return }
+            self.last = text
+            target.update(text,final:true) { [weak self, weak target] in
+                guard let self, let target, self.insertion === target,
+                      self.liveReturn.take(id) else { return }
+                let sent = self.ready && !self.escaped && target.submitVerified(text)
+                self.endReturn(sent:sent)
+            }
+        }
+    }
+
+    private func clearReturn() {
+        liveReturn.stop()
+        finishingReturn = false
+    }
+
+    private func endReturn(sent: Bool) {
+        clearReturn()
+        polish = nil
+        rendered = nil
+        insertion?.cancel()
+        insertion = nil
+        lostAt = nil
+        indicator.hide()
+        resumeAt = now + 0.30
+        show(sent ? "送信しました・録音中" : "送信を中止しました", sent ? .recording : .error)
+        pump()
+    }
+
     private var flow = DictationFlow()
     private var watch: Timer?
     private var lostAt: TimeInterval?
@@ -95,7 +206,11 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func split(transfer: Bool) {
         guard let capture else { return }
-        flow.cut(written:insertion?.written ?? "", uncertain:insertion?.unverified ?? false, transfer:transfer)
+        clearReturn()
+        polish = nil
+        if transfer { clearScreen() }
+        flow.cut(written:rawWritten(insertion?.written ?? ""), uncertain:insertion?.unverified ?? false, transfer:transfer)
+        rendered = nil
         capture.boundary()
         insertion?.cancel()
         insertion = nil
@@ -108,6 +223,9 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func manualInput(enter: Bool) {
         guard draft == nil, !escaped else { return }
+        // The process tap owns a deferred Return. A global monitor can observe
+        // the same physical key before the audio boundary completes.
+        if enter && liveReturn.pending { return }
         // Enter can arrive while the last correction is already being animated.
         guard capture != nil else {
             if !ready, let session = insertion {
@@ -137,6 +255,10 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func checkDestination() {
         guard ready, capture != nil, draft == nil, !escaped, now >= resumeAt else {return}
+        if liveReturn.pending {
+            if let target = insertion, !target.updating && !target.stillFocused { endReturn(sent:false) }
+            return
+        }
         if let session = insertion {
             if session.updating { return }
             if session.stillFocused {
@@ -166,9 +288,11 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func attach(_ target: Insertion) {
         insertion = target
+        if !flow.awaitingBoundary && flow.visible.isEmpty && polish == nil { beginPolish() }
         lostAt = nil
         indicator.start(pid:target.pid) { [weak recording = capture] in recording?.meterLevel() ?? 0 }
         show("録音中・Control 1回で停止", .recording)
+        listenForReturn(target)
     }
 
     let writer = DispatchQueue(label:"koe.audio")
@@ -185,13 +309,22 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     var last = ""
+    private var screenHints = [String]() {
+        didSet { polish?.hints = screenHints }
+    }
+    private var scanID = UUID()
+    private func clearScreen() {
+        scanID = UUID()
+        context = Data("[]".utf8)
+        screenHints = []
+    }
     var context = Data("[]".utf8)
     let scanner = DispatchQueue(label:"koe.context",qos:.userInitiated)
-    let contextMenu = NSMenuItem(title:"画面の英単語とアプリ名で補正",action:#selector(toggleContext),keyEquivalent:"")
+    let contextMenu = NSMenuItem(title:"画面の用語とアプリ名で補正（Haas・AFM）",action:#selector(toggleContext),keyEquivalent:"")
     @objc func toggleContext() {
         contextMenu.state = contextMenu.state == .on ? .off : .on
         UserDefaults.standard.set(contextMenu.state == .off,forKey:"disableContext")
-        context = Data("[]".utf8)
+        clearScreen()
     }
     func show(_ message:String, _ icon:MenuIcon = .idle) {
         if ready && capture == nil { indicator.hide() }
@@ -253,6 +386,8 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         worker.standardOutput = output
         worker.terminationHandler = { finished in DispatchQueue.main.async {
             guard self.worker === finished else { return }
+            self.polish = nil
+            self.clearReturn()
             self.stopped = true
             self.inFlight = nil
             self.indicator.hide()
@@ -263,6 +398,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.draft?.recover(fallback: self.capture == nil ? "" : self.flow.recoveryPreview)
             self.inputSource.finish()
             self.capture?.engine.stop()
+            self.clearScreen()
             self.capture = nil
             self.ready = false
             self.show("認識エンジン停止。メニューから再起動できます", .error)
@@ -295,6 +431,12 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func toggleRecording() {
         guard ready else { return }
         if let capture {
+            if liveReturn.pending {
+                insertion?.cancel()
+                insertion = nil
+                polish = nil
+            }
+            clearReturn()
             ready = false
             if let draft { draft.finishing() } else { indicator.finish() }
             show("認識中")
@@ -321,16 +463,20 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
         inputSource.begin()
-        context = Data("[]".utf8)
+        clearScreen()
+        let requestID = scanID
         if contextMenu.state == .on, let pid, let insertion {
             let terminal = insertion.mode == .terminal
             let pane = terminal ? focused(pid) : nil
             scanner.async { [weak recording] in
-                let terms = terminal ? Context.terminal(pid,pane:pane) : Context.scan(pid)
+                let vocabulary = terminal ? ScreenVocabulary() : Context.scan(pid)
+                let terms = terminal ? Context.terminal(pid,pane:pane) : vocabulary.english
                 DispatchQueue.main.async {
-                    guard let recording, self.capture === recording, self.contextMenu.state == .on,
+                    guard let recording, self.capture === recording, self.scanID == requestID,
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, self.contextMenu.state == .on,
                           let data = try? JSONEncoder().encode(terms) else {return}
                     self.context = data
+                    self.screenHints = vocabulary.hints
                 }
             }
         }
@@ -340,6 +486,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             insertion = nil
             openDraft()
         }
+        if draft == nil { beginPolish() }
         flow.restart()
         last = ""
         escaped = false
@@ -347,18 +494,19 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         resumeAt = 0
         startWatching()
         show(draft != nil ? "下書きに録音中" : "録音中・Control 1回で停止", .recording)
-        let tick = Timer(timeInterval:0.45,repeats:true) { [weak self] _ in self?.pump() }
+        if let insertion { listenForReturn(insertion) }
+        let tick = Timer(timeInterval:0.16,repeats:true) { [weak self] _ in self?.pump() }
         preview = tick
         RunLoop.main.add(tick,forMode:.common)
     }
 
     // One response at a time. On stop drain all completed segments before the tail.
     func pump() {
-        guard inFlight == nil, let request = capture?.next(stopping:!ready,preview:true) else { return }
+        guard !finishingReturn, inFlight == nil, let request = capture?.next(stopping:!ready,preview:true) else { return }
         inFlight = request.kind
         var packet = Data(request.packet.prefix(8))
         let context = contextMenu.state == .on ? self.context : Data("null".utf8)
-        var count = UInt32(context.count)
+        var count = UInt32(context.count) | (request.kind == .preview ? 0x80000000 : 0)
         withUnsafeBytes(of:&count) {packet.append(contentsOf:$0)}
         packet.append(context)
         packet.append(request.packet.dropFirst(8))
@@ -383,7 +531,9 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let message = obj["setup"] as? String {show(message);return}
         if obj["ready"] != nil {
             ready = true
-            show("Control 2回で録音・" + permissions,AXIsProcessTrusted() && AVCaptureDevice.authorizationStatus(for:.audio) != .denied ? .idle : .error)
+            Polish.warm()
+            NSLog("Koe ready · shortcut %@ · %@", hotkey == nil ? "unavailable" : "⌃⌥V",permissions)
+            show((hotkey == nil ? "メニューから録音・" : "Control 2回で録音・") + permissions,AXIsProcessTrusted() && AVCaptureDevice.authorizationStatus(for:.audio) != .denied ? .idle : .error)
             return
         }
         guard let kind = inFlight else {return}
@@ -392,6 +542,15 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let preview = flow.recoveryPreview
         let result = flow.accept(kind,fragment)
         if let result = flow.terminalResult {
+            if liveReturn.token === result.id {
+                sendAfterPolish(result.id,raw:result.text,tail:fragment ?? "")
+                return
+            }
+            if draft == nil {
+                if ready && !flow.awaitingBoundary && insertion != nil { beginPolish() }
+                pump()
+                return
+            }
             let text = ready && !escaped ? result.text : nil
             let finished: (Bool) -> Void = { [weak self] sent in
                 guard let self else { return }
@@ -404,14 +563,36 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let draft { draft.submitFinal(result.id, text:text, completion:finished) }
             else { finished(false) }
         }
+        if kind == .boundary, ready, !escaped, !flow.failed, !flow.awaitingBoundary,
+           draft == nil, insertion?.mode == .live, result == "" { beginPolish() }
+        if !escaped, !flow.failed, kind == .commit || kind == .final {
+            polish?.append(fragment ?? "")
+        }
         if kind != .final {
             if ready, !flow.failed, let result, !result.isEmpty { previewText(result) }
             if !ready || kind != .preview || flow.awaitingBoundary { pump() }
             return
         }
+        let raw = result ?? ""
+        if let polish, !escaped, !flow.failed, insertion != nil, draft == nil {
+            inFlight = .final
+            show("文章を整えています…")
+            polish.finish(raw) { [weak self, weak polish] formatted in
+                guard let self, let polish, self.polish === polish else { return }
+                self.inFlight = nil
+                let use = !self.escaped && self.insertion?.stillFocused == true
+                self.complete(use ? formatted : raw, preview:preview)
+            }
+            return
+        }
+        complete(raw, preview:preview)
+    }
+
+    private func complete(_ text: String, preview: String) {
+        polish = nil
+        defer { rendered = nil }
         capture = nil
-        context = Data("[]".utf8)
-        let text = result ?? ""
+        clearScreen()
         if !text.isEmpty { last = text }
         if escaped || flow.failed {
             insertion?.cancel()
@@ -444,8 +625,8 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard let session = insertion else { ready = worker.isRunning; show("録音を終了しました"); return }
-        if !session.updating, !session.stillFocused, !session.unverified, text.hasPrefix(session.written) {
-            let tail = String(text.dropFirst(session.written.count))
+        if !session.updating, !session.stillFocused, !session.unverified, text.hasPrefix(rawWritten(session.written)) {
+            let tail = String(text.dropFirst(rawWritten(session.written).count))
             insertion = nil
             session.cancel()
             ready = true
@@ -460,10 +641,15 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func previewText(_ text:String) {
+        guard !liveReturn.pending else { return }
         if let draft { draft.update(text) }
         else if let session = insertion, lostAt == nil {
             if session.updating || session.stillFocused {
-                session.update(text,final:false) {}
+                let shown = polish?.preview(text) ?? text
+                session.update(shown,final:false) { [weak self, weak session] in
+                    guard let self, let session, self.insertion === session, session.written == shown else { return }
+                    self.rendered = (text, shown)
+                }
             } else { checkDestination() }
         }
     }
@@ -530,6 +716,7 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ note:Notification) {
         inputSource.finish()
+        clearReturn()
         if worker.isRunning { worker.terminate() }
     }
 }

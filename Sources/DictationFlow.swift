@@ -8,7 +8,12 @@ struct TerminalReturn {
     var pending: Bool { id != nil }
 
     mutating func begin(_ text: String, repeating: Bool) -> Bool {
-        guard !pending, !repeating, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
+        return begin(repeating:repeating)
+    }
+
+    mutating func begin(repeating: Bool) -> Bool {
+        guard !pending, !repeating else { return false }
         id = SubmissionToken()
         return true
     }
@@ -68,6 +73,7 @@ struct DictationFlow {
         visible = ""
     }
     private var committed = ""
+    var hasPreview: Bool { visible != committed }
     private(set) var visible = ""
     private(set) var failed = false
 

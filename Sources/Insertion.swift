@@ -142,7 +142,7 @@ final class Insertion {
             ns.substring(with:NSRange(location:anchor,length:text.utf16.count)) == text
     }
     func submitVerified(_ text: String) -> Bool {
-        guard mode == .terminal, !text.isEmpty, !busy, !unverified, written == text,
+        guard !text.isEmpty, !busy, !unverified, written == text,
               stillFocused, !hasSelection,
               let down = CGEvent(keyboardEventSource:nil, virtualKey:36, keyDown:true),
               let up = CGEvent(keyboardEventSource:nil, virtualKey:36, keyDown:false) else { return false }

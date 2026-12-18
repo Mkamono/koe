@@ -46,7 +46,9 @@ gh workflow run release.yml --ref "$tag" --repo Mkamono/koe
 
 ## 使用技術
 
-[MLX Audio](https://github.com/Blaizzy/mlx-audio) と [Cohere Transcribe 2 Nano 8bit](https://huggingface.co/mlx-community/cohere-transcribe-2.0-nano-8bit) で認識し、[eSpeak NG](https://github.com/espeak-ng/espeak-ng) と [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) で発音を照合します。依存ライブラリとモデルは初回セットアップで個別に取得します。
+[Haas-ja-v1.5 Core ML int8](https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML/tree/d94a9ea278fe0b23d2e4fcc3c4d5e11d547ee061) を使います。初回は必要なファイルだけを取得し、各 SHA-256 を確認します。Engine/HaasCoreML は [Haas-ASR の Swift 実装](https://github.com/third-intelligence/Haas-ASR/tree/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/ondevice/coreml/swift/Sources/HaasCoreML) です。Apache 2.0 ライセンスをアプリに同梱します。Apple Foundation Models を有効にするには macOS 26 以降の SDK でビルドしてください。
+
+[eSpeak NG](https://github.com/espeak-ng/espeak-ng) と [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) で発音を照合します。依存ライブラリとモデルは初回セットアップで個別に取得します。
 
 発話検出には [Silero VAD の MLX 版](https://huggingface.co/mlx-community/silero-vad/tree/7bc17f22d3c0451bd3a6cd71e759b009271ff49a) を同梱しています。[ライセンス](../Resources/silero-vad/LICENSE)
 

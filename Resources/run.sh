@@ -7,7 +7,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export UV_PYTHON_INSTALL_DIR="$root/python" UV_NO_PROGRESS=1
 hash=$(shasum -a 256 requirements.txt | cut -c1-16)
 envdir="$root/env-$hash"
-model="$root/cohere-transcribe-2.0-nano-8bit"
+model="$root/Haas-ja-v1.5-int8"
 mkdir -p "$root"
 if [[ ! -x "$envdir/bin/python" || ! -e "$envdir/.ready" ]]; then
     printf '{"setup":"Python と音声認識ライブラリを準備中"}\n'
@@ -25,13 +25,13 @@ if [[ ! -x "$envdir/bin/python" || ! -e "$envdir/.ready" ]]; then
     touch "$envdir/.ready"
 fi
 manifest="$PWD/model.sha256"
-if [[ ! -f "$model/.ready" ]] || ! cmp -s "$manifest" "$model/.ready" || [[ ! -f "$model/model.safetensors" ]]; then
-    printf '{"setup":"認識モデルを準備中（約570 MB）"}\n'
-    mkdir -p "$model/alignment_tokenizer"
+if [[ ! -f "$model/.ready" ]] || ! cmp -s "$manifest" "$model/.ready" || [[ ! -f "$model/encoder.mlpackage/Data/com.apple.CoreML/weights/weight.bin" ]]; then
+    printf '{"setup":"認識モデルを準備中（約680 MB）"}\n'
+    mkdir -p "$model/encoder.mlpackage/Data/com.apple.CoreML/weights"
     (cd "$model"
      while read -r digest file; do
         if ! echo "$digest  $file" | shasum -a256 -c - >/dev/null 2>&1; then
-            curl -q -fsSL --retry 3 --proto '=https' "https://huggingface.co/mlx-community/cohere-transcribe-2.0-nano-8bit/resolve/a672c2ff33b580749bd81473b4526a1a0b021e9f/$file" -o "$file.part" </dev/null
+            curl -q -fsSL --retry 3 --proto '=https' "https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML/resolve/d94a9ea278fe0b23d2e4fcc3c4d5e11d547ee061/Haas-ja-v1.5-int8/$file" -o "$file.part" </dev/null
             echo "$digest  $file.part" | shasum -a256 -c - >&2
             mv "$file.part" "$file"
         fi

@@ -2,7 +2,7 @@
 import ctypes as c
 import re
 import espeakng_loader
-from rapidfuzz.distance import Levenshtein
+from rapidfuzz.distance import Levenshtein, DamerauLevenshtein
 
 lib = espeakng_loader.load_library()
 if not lib or lib.espeak_Initialize(2, 0, espeakng_loader.get_data_path().encode(), 0x8000) <= 0:
@@ -156,3 +156,125 @@ def correct(text, pairs, apps=()):
         return word
 
     return katakana.sub(replace, text)
+
+
+# Restrict approximate spelling matches to names, not arbitrary English prose.
+developer_terms = ("GitHub Actions", "GitHub", "SwiftUI", "TypeScript", "mise", "Rayvy")
+latin = re.compile(r"[A-Za-z]+")
+protected = re.compile(r"`[^`\n]*(?:`|$)|[A-Za-z0-9_@./:#?%+~=-]*[0-9_@/:#%+~=-][A-Za-z0-9_@./:#?%+~=-]*|[A-Za-z]+(?:\.[A-Za-z]+)+")
+mise_context = re.compile(r"パッケージ管理|バージョン管理|ツール管理|開発環境|インストール|設定ファイル|バージョンを切り替え")
+
+
+# Match whole names inside a single sentence. Short names need evidence
+# from the surrounding Japanese, especially "go" which can be a command.
+coding = re.compile(r"開発|実装|リファクタ|コード(?:を|の|レビュー)|プログラミング|エージェント|Claude Code|クロードコード|GitHub|TypeScript|SwiftUI")
+frontend = re.compile(r"フロントエンド|コンポーネント|レンダリング|ライブラリ|実装|開発|TypeScript|JavaScript|JSX|Next\.js")
+tool_names = re.compile(
+    r"(?<![A-Za-zァ-ヺー])(?:(?i:claude|クロード) *(?i:code|コード)|コデックス|(?i:codex)|リアクト|react|go|ゴー)(?![A-Za-zァ-ヺー])"
+)
+go_before = re.compile(r"(?:バックエンド|サーバーサイド|開発言語|プログラミング言語|実装言語|使用言語)(?:には|は|に|を|として)[、 ]*$")
+go_after = re.compile(r"^(?:言語|で(?:API|実装|開発|書|作|プログラミング)|の(?:コード|ライブラリ|標準パッケージ|バージョン))")
+
+
+def format_tools(part, reserved):
+    def replace(match):
+        token = match[0]
+        if token in reserved or token.isupper():
+            return token
+        left = re.split(r"[。！？!?\n]", part[max(0,match.start()-30):match.start()])[-1]
+        right = re.split(r"[。！？!?\n]", part[match.end():match.end()+30])[0]
+        if token in ("go", "ゴー"):
+            if go_after.search(right) or (go_before.search(left) and re.match(r'^(?:で|を|に|です|、|$)', right)):
+                return "Go"
+        elif token in ("リアクト", "react"):
+            if frontend.search(left) or frontend.search(right):
+                return "React"
+        elif token == "コデックス" or token.lower() == "codex":
+            if coding.search(left) or coding.search(right):
+                return "Codex"
+        else:
+            return "Claude Code"
+        return token
+    return tool_names.sub(replace, part)
+
+
+class EnglishNames:
+    def __init__(self, screen, installed):
+        self.exact = {}
+        self.approx = {}
+        for word in (*developer_terms, *installed, *screen):
+            if not english_name(word) and not re.fullmatch('[A-Za-z]{3}', word):
+                continue
+            key = word.lower().replace(' ', '')
+            self.exact.setdefault(key, word)
+            # Keep plain words on screen as vetoes. For spelling corrections,
+            # prefer distinctive names over normal title-cased UI labels.
+            if (len(key) >= 6 and (word in developer_terms or word in installed
+                                   or re.search('[a-z][A-Z]', word) or ' ' in word)):
+                self.approx.setdefault(key, word)
+
+    def resolve(self, token, nearby):
+        key = token.lower().replace(' ', '')
+        if token.isupper() or len(key) > 32:
+            return token
+        # Short words are ambiguous, even with a one-letter difference.
+        if re.fullmatch(r'm(?:es|ise|ee[sz]|iiz|iz)', key) and mise_context.search(nearby):
+            return 'mise'
+        if key in self.exact:
+            return self.approx.get(key, token)
+        if len(key) < 6:
+            return token
+        matches = []
+        for target, name in self.approx.items():
+            if key[:2] != target[:2] or key[-1] != target[-1]:
+                continue
+            limit = 2 if len(target) >= 11 and key[-4:] == target[-4:] else 1
+            distance = DamerauLevenshtein.distance(key, target, score_cutoff=limit)
+            if distance <= limit:
+                matches.append(name)
+        return matches[0] if len(matches) == 1 else token
+
+    def correct(self, text, reserved=()):
+        def plain(part):
+            part = format_tools(part, reserved)
+            # Match complete multiword names before their individual words.
+            if 'タイプスクリプト' not in reserved:
+                part = re.sub(r"(?<![ァ-ヺー])タイプスクリプト(?![ァ-ヺー])", "TypeScript", part)
+            part = re.sub(r"((?:パッケージ|バージョン|ツール)管理(?:には|は|に|を)[、 ]*)(ミーズ|ミズ|ビーズ)(?=で|を|に|です|。|$)",
+                          lambda m: m.group(1) + (m.group(2) if m.group(2) in reserved else "mise"), part)
+            # Multiword names may have errors on both sides of a space.
+            # Require the distinctive GitHub stem and a close Actions ending.
+            def github(match):
+                first, second = match.groups()
+                if match[0].isupper() or match[0] in reserved or first in reserved or second in reserved:
+                    return match[0]
+                if second == 'アクションズ' or DamerauLevenshtein.distance(second.lower(), 'actions') <= 2:
+                    return 'GitHub Actions'
+                return match[0]
+            part = re.sub(r'(?<![A-Za-z])(github|gith) *(act[a-z]{1,3}n[a-z]?s|アクションズ)(?![A-Za-zァ-ヺー])',
+                          github, part, flags=re.I)
+            pieces = list(latin.finditer(part))
+            out, end = [], 0
+            for i, match in enumerate(pieces):
+                start = match.start()
+                if start < end:
+                    continue
+                out.append(part[end:start])
+                end = match.end()
+                for other in reversed(pieces[i+1:i+4]):
+                    phrase = part[start:other.end()]
+                    if (re.fullmatch(r'[A-Za-z]+(?: [A-Za-z]+)+', phrase)
+                            and phrase.lower().replace(' ', '') in self.approx):
+                        end = other.end()
+                        break
+                token = part[start:end]
+                before = re.split(r"[。！？!?\n]", part[max(0,start-20):start])[-1]
+                after = re.split(r"[。！？!?\n]", part[end:end+20])[0]
+                out.append(token if token in reserved else self.resolve(token, before + token + after))
+            return ''.join(out) + part[end:]
+
+        result, end = [], 0
+        for match in protected.finditer(text):
+            result.extend([plain(text[end:match.start()]), match.group()])
+            end = match.end()
+        return ''.join(result) + plain(text[end:])
