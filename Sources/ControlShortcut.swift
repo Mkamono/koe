@@ -53,11 +53,12 @@ final class ControlShortcut {
         guard let owner, owner.ready else { reset(); return }
         timer?.invalidate()
         timer = nil
-        switch gesture.handle(input, at: time, recording: owner.capture != nil) {
+        let count = input == .other ? 0 : CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        switch gesture.handle(input, at: time, recording: owner.capture != nil, keyCount: count) {
         case .none: break
         case .schedule:
             // Allow Ctrl+key chords to cancel before opening the microphone.
-            let timer = Timer(timeInterval: ControlGesture.chordDelay, repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: ControlGesture.holdDuration, repeats: false) { [weak self] _ in
                 self?.process(.arm, at: ProcessInfo.processInfo.systemUptime)
             }
             self.timer = timer

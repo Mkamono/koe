@@ -9,11 +9,19 @@ struct ControlGesture {
         case second(TimeInterval), started(TimeInterval), stopping
     }
 
-    static let chordDelay = 0.075
     static let holdDuration = 0.30
     private var phase = Phase.idle
 
-    mutating func handle(_ input: Input, at time: TimeInterval, recording: Bool) -> Action {
+    // System shortcuts can consume keyDown before the AppKit monitor sees it.
+    private var initialKeyCount: UInt32 = 0
+
+    mutating func handle(_ input: Input, at time: TimeInterval, recording: Bool,
+                         keyCount: UInt32) -> Action {
+        switch phase {
+        case .first, .waiting, .second:
+            if keyCount != initialKeyCount { phase = .idle }
+        default: break
+        }
         switch (phase, input) {
         // Wait for release so a Control chord can cancel the stop.
         case (.idle, .down) where recording, (.waiting, .down) where recording:
@@ -25,6 +33,7 @@ struct ControlGesture {
             phase = .second(time)
             return .schedule
         case (.idle, .down), (.waiting, .down):
+            initialKeyCount = keyCount
             phase = .first(time)
         case (.first(let down), .up) where time >= down && time - down <= 0.30:
             phase = .waiting(time)

@@ -96,12 +96,13 @@ for state in MenuIcon.allCases {
 print("Menu icon states OK")
 
 func checkGesture(_ events: [(ControlGesture.Input, Double)], active: Bool = false,
-                  expected: [ControlGesture.Action]) {
+                  consumedKeyAt: Double? = nil, expected: [ControlGesture.Action]) {
     var gesture = ControlGesture()
     var recording = active
     var actions = [ControlGesture.Action]()
     for (event, time) in events {
-        let action = gesture.handle(event, at: time, recording: recording)
+        let count: UInt32 = time >= (consumedKeyAt ?? .infinity) ? 1 : 0
+        let action = gesture.handle(event, at: time, recording: recording, keyCount: count)
         if action == .start || action == .stop {
             actions.append(action)
             recording = action == .start
@@ -116,12 +117,20 @@ checkGesture([(.down,0)], active:true, expected:[])
 checkGesture([(.down,0),(.other,0.03),(.up,0.12)], active:true, expected:[])
 checkGesture([(.down,0),(.other,0.1),(.up,0.15),(.down,0.2),(.up,0.3)], active:true, expected:[.stop])
 checkGesture(twice + [(.up,0.22),(.down,0.7),(.up,0.8)], expected:[.start,.stop])
-checkGesture(twice + [(.arm,0.24),(.up,0.27),(.down,0.7),(.up,0.8)], expected:[.start,.stop])
+checkGesture(twice + [(.up,0.27),(.down,0.7),(.up,0.8)], expected:[.start,.stop])
 checkGesture(tap, expected: [])
 checkGesture(twice + [(.up,0.22)], expected: [.start])
-checkGesture(twice + [(.arm,0.235),(.up,0.29)], expected: [.start])
-checkGesture(twice + [(.arm,0.235),(.up,1.1)], expected: [.start,.stop])
-checkGesture(twice + [(.arm,0.235),(.other,0.6),(.up,1.1)], expected: [.start,.stop])
+let chords: [(ControlGesture.Input, Double)] = [(.down,0),(.other,0.04),(.up,0.07),
+                                              (.down,0.16),(.other,0.28),(.up,0.32)]
+checkGesture(chords, expected: [])
+checkGesture(chords, active:true, expected: [])
+checkGesture(twice + [(.other,0.30),(.up,0.33)], expected: [])
+for consumed in [0.04, 0.12, 0.28] {
+    checkGesture(twice + [(.up,0.33)], consumedKeyAt:consumed, expected: [])
+    checkGesture(twice + [(.arm,0.47),(.up,1.1)], consumedKeyAt:consumed, expected: [])
+}
+checkGesture(twice + [(.arm,0.47),(.up,1.1)], expected: [.start,.stop])
+checkGesture(twice + [(.arm,0.47),(.other,0.6),(.up,1.1)], expected: [.start,.stop])
 checkGesture(twice + [(.up,0.22)], active:true, expected: [.stop])
 checkGesture(twice + [(.up,1.1)], active:true, expected: [.stop])
 checkGesture(tap + [(.down,0.6),(.up,0.7)], expected: [])
