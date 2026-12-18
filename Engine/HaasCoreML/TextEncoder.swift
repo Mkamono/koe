@@ -188,13 +188,19 @@ private struct CharsMap {
     init(_ blob: Data) throws {
         let bytes = [UInt8](blob)
         guard bytes.count >= 4 else { throw HaasError.unsupported("normalisation table too short") }
-        let trieSize = Int(UInt32(bytes[0]) | UInt32(bytes[1]) << 8 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 24)
+        // Koe modification: split the little-endian decode for Swift 6.2's type checker.
+        func readWord(_ i: Int) -> UInt32 {
+            var word = UInt32(bytes[i])
+            word |= UInt32(bytes[i + 1]) << 8
+            word |= UInt32(bytes[i + 2]) << 16
+            word |= UInt32(bytes[i + 3]) << 24
+            return word
+        }
+        let trieSize = Int(readWord(0))
         guard trieSize % 4 == 0, 4 + trieSize <= bytes.count else {
             throw HaasError.unsupported("malformed normalisation table")
         }
-        units = stride(from: 4, to: 4 + trieSize, by: 4).map { i in
-            UInt32(bytes[i]) | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2]) << 16 | UInt32(bytes[i + 3]) << 24
-        }
+        units = stride(from: 4, to: 4 + trieSize, by: 4).map(readWord)
         strings = Array(bytes[(4 + trieSize)...])
     }
 
