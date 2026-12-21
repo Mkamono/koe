@@ -87,6 +87,18 @@ for rate in [16000,48000,384000] {
 }
 print("Context and segmentation OK")
 
+var silent = Segments()
+check(!silent.receivedAudio)
+silent.boundary()
+check(!silent.receivedAudio)
+_ = silent.next(rate:16000, stopping:false, preview:false)
+[Float](repeating:0,count:1024).withUnsafeBufferPointer {
+    silent.append($0, rms:0, rate:16000)
+}
+check(silent.receivedAudio && !silent.hasSpeech)
+_ = silent.next(rate:16000, stopping:true, preview:false)
+check(silent.receivedAudio && !Segments().receivedAudio)
+
 for state in MenuIcon.allCases {
     let icon = state.image
     check(icon.size.width == 18 && icon.size.height == 18)

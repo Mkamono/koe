@@ -9,9 +9,9 @@ import numpy as np
 from scipy.io import wavfile
 
 
-def check(worker, samples, expected):
+def check(worker, samples, expected, preview=False):
     data = samples.astype("<f4").tobytes()
-    worker.stdin.write(struct.pack("<III", len(data), 16000, 2) + b"[]" + data)
+    worker.stdin.write(struct.pack("<III", len(data), 16000, 2 | (int(preview) << 31)) + b"[]" + data)
     worker.stdin.flush()
     text = json.loads(worker.stdout.readline())["text"]
     assert text.rstrip("。") == expected, (len(samples), text)
@@ -40,10 +40,11 @@ def run():
                 audio = audio.astype(np.float32) / 32768
                 assert rate == 16000 and audio.ndim == 1
                 for gain in (1, 0.05):
+                    check(worker, audio * gain, "はい", preview=True)
                     check(worker, audio * gain, "はい")
         finally:
             worker.stdin.close()
-    print("Non-speech: 15 passed. Short replies:", 2 * len(sys.argv[2:]), "passed.")
+    print("Non-speech: 15 passed. Short replies:", 4 * len(sys.argv[2:]), "passed.")
 
 
 if __name__ == "__main__":

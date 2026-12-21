@@ -2,7 +2,7 @@ import Foundation
 
 struct Job: Decodable {
     let preview: Bool
-    let audio: Data
+    let size: Int
     let terms: [String]
 }
 let readings = ["GitHub Actions":["ギットハブアクションズ"], "GitHub":["ギットハブ"], "SwiftUI":["スウィフトユーアイ","スイフトユーアイ"], "Rayvy":["レイビー"], "TypeScript":["タイプスクリプト"],"Koe":["コエ"]]
@@ -15,11 +15,16 @@ let readings = ["GitHub Actions":["ギットハブアクションズ"], "GitHub"
         }
         reply("ready")
         while let line = readLine() {
+            // Same buffered stdin as readLine. Stop on a broken frame rather
+            // than interpreting the remaining PCM as the next JSON header.
+            let job = try JSONDecoder().decode(Job.self,from:Data(line.utf8))
+            let stride = MemoryLayout<Float>.stride
+            guard (0...64_000_000).contains(job.size), job.size.isMultiple(of: stride) else { return }
+            if job.size == 0 { reply(""); continue }
+            var samples = [Float](repeating:0, count:job.size / stride)
+            let bytes = samples.withUnsafeMutableBytes { fread($0.baseAddress, 1, job.size, stdin) }
+            guard bytes == job.size else { return }
             do {
-                let job = try JSONDecoder().decode(Job.self,from:Data(line.utf8))
-                let n = job.audio.count / 4
-                if n == 0 { reply(""); continue }
-                let samples = job.audio.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
                 let vocab = job.terms.isEmpty ? nil : try Vocabulary(job.terms.map { ($0, readings[$0] ?? []) })
                 // Decode the current segment without waiting for future audio. Keep
                 // sentence-ending punctuation for the pause or stop result only.

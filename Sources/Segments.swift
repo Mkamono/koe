@@ -8,6 +8,8 @@ struct Segments {
         let packet: Data
     }
     private var audio = Data()
+    // Silence counts as a working microphone, even after a segment was drained.
+    private(set) var receivedAudio = false
     private var complete: [(Kind, Data)] = []
     private var quietFrames = 0
     var hasSpeech: Bool { !complete.isEmpty || audio.count / 4 > quietFrames }
@@ -16,6 +18,8 @@ struct Segments {
     private var sent = 0
 
     mutating func append(_ samples: UnsafeBufferPointer<Float>, rms: Float, rate: Int) {
+        guard !samples.isEmpty else { return }
+        receivedAudio = true
         audio.append(samples)
         let frames = audio.count / 4
         quietFrames = rms < 0.006 ? quietFrames + samples.count : 0

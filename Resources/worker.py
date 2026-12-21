@@ -3,7 +3,7 @@ os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_T
 from pathlib import Path
 import numpy as np
 from scipy.signal import resample_poly
-import subprocess, base64
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -45,8 +45,10 @@ def set_context(screen):
 
 
 def transcribe(samples, preview):
-    packet = dict(terms=vocabulary,preview=preview,audio=base64.b64encode(samples).decode())
-    engine.stdin.write(json.dumps(packet).encode()+b"\n")
+    audio = memoryview(samples).cast("B")
+    header = json.dumps(dict(terms=vocabulary, preview=preview, size=len(audio))).encode()
+    engine.stdin.write(header + b"\n")
+    engine.stdin.write(audio)
     engine.stdin.flush()
     line = engine.stdout.readline()
     if not line:

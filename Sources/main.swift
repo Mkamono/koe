@@ -39,6 +39,12 @@ final class Capture {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
     }
+    var startupTimedOut = false
+    var receivedAudio: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return segments.receivedAudio
+    }
     var hasSpeech: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -465,6 +471,13 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let recording = Capture()
         do { try recording.start() } catch { show("マイクを開始できません", .error); return }
         capture = recording
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self, weak recording] in
+            guard let self, let recording, self.capture === recording, self.ready,
+                  !recording.receivedAudio else { return }
+            // Drain normally so a late first buffer is never discarded.
+            recording.startupTimedOut = true
+            self.toggle()
+        }
         inputSource.begin()
         clearScreen()
         let requestID = scanID
@@ -594,8 +607,18 @@ final class Koe: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func complete(_ text: String, preview: String) {
         polish = nil
         defer { rendered = nil }
+        let noAudio = capture?.startupTimedOut == true && capture?.receivedAudio == false
         capture = nil
         clearScreen()
+        if noAudio && !escaped {
+            insertion?.cancel()
+            insertion = nil
+            draft?.dismiss()
+            draft = nil
+            ready = worker.isRunning
+            show("マイクから音声データが届きません。入力機器を確認してください", .error)
+            return
+        }
         if !text.isEmpty { last = text }
         if escaped || flow.failed {
             insertion?.cancel()
